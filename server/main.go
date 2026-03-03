@@ -65,22 +65,24 @@ func handleConnection(connections map[net.Conn]string, conn net.Conn) {
 	fmt.Fprint(conn, "Enter your name: ")
 
 	reader := bufio.NewReader(conn)
-	name, err := reader.ReadString('\n') // reads the users name
+	name, err := reader.ReadString('\n') //reads the users name
 	if err != nil {
 		return
+
+
 	}
 
-	name = strings.TrimSpace(name)
-	connections[conn] = name                                                      // maps the tcp connection to the users name
-	printToAll(connections, conn, fmt.Sprintf("%s Has joined our chat!\n", name)) // broadcasts to all users that a new user has joined the chat
+	name = strings.TrimSpace(name) 
+	connections[conn] = name //maps the tcp connection to the users name
+	printToAll(connections, conn, fmt.Sprintf("%s Has joined our chat!\n", name)) //broadcasts to all users that a new user has joined the chat
 
 	for {
 		message, err := reader.ReadString('\n')
 		if err != nil {
 			printToAll(connections, conn,
-				fmt.Sprintf("%s has left the chat.\n", name))
-			delete(connections, conn)
-			return
+            fmt.Sprintf("%s has left the chat.\n", name))
+        delete(connections, conn)
+        return
 		}
 
 		message = strings.TrimSpace(message)
@@ -88,13 +90,7 @@ func handleConnection(connections map[net.Conn]string, conn net.Conn) {
 		if message == "" {
 			continue
 		}
-
-		if message == "exit" {
-			printToAll(connections, conn, fmt.Sprintf("%s has left the chat.\n", name))
-			delete(connections, conn)
-			return
-		}
-
+		
 		printToAll(connections, conn, fmt.Sprintf("%s: %s\n", name, message))
 	}
 }
