@@ -32,7 +32,7 @@ func listenAddr(s *server.Server) string {
 func startTestServer(t *testing.T, cfg server.Config) *server.Server {
 	t.Helper()
 	cfg.Port = "0" // let the OS pick a free port
-	s, err := server.New(cfg)
+	s, err := server.NewServer(cfg)
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
@@ -146,7 +146,7 @@ func joinChat(t *testing.T, conn net.Conn, r *bufio.Reader, name string) string 
 
 func TestDefaultPort(t *testing.T) {
 	// Attempt to bind on 8989; skip gracefully if the port is already taken.
-	s, err := server.New(server.Config{}) // Port "" → PortDefault
+	s, err := server.NewServer(server.Config{}) // Port "" → PortDefault
 	if err != nil {
 		t.Skipf("port 8989 unavailable (%v) - skipping default-port test", err)
 	}

@@ -2,13 +2,13 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"log"
 	"os"
 
 	"net-cat/internal/server"
 )
 
+// ParseArgs process all command line options and arguments into a Config struct.
 func ParseArgs(args []string) (server.Config, error) {
 	if len(args) > 1 {
 		return server.Config{}, errors.New("[USAGE]: ./TCPChat $port")
@@ -26,17 +26,14 @@ func ParseArgs(args []string) (server.Config, error) {
 func main() {
 	configs, err := ParseArgs(os.Args[1:])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		log.Fatal(err)
 	}
 
-	s, err := server.New(configs)
+	s, err := server.NewServer(configs)
 	if err != nil {
 		log.Fatal("Error starting server:", err)
 	}
-	defer s.Close()
+	defer s.Stop()
 
-	log.Println("Listening on the port :" + configs.Port)
-
-	err = s.Run()
+	s.Run() // start the connection listener
 }

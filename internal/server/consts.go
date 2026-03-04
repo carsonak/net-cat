@@ -1,11 +1,13 @@
 package server
 
 const (
-	MaxClientsDefault = 10
-	PortDefault       = "8989"
-	NamePrompt        = "[ENTER YOUR NAME]: "
-	CommandPrefix     = '~'
-	WelcomeMessage    = "Hey you Welcome to TCP-Chat!\n" +
+	MaxBufferedMessages = 1 << 8
+	MaxClientsDefault   = 10
+
+	CommandPrefix  = '~'
+	PortDefault    = "8989"
+	NamePrompt     = "[ENTER YOUR NAME]: "
+	WelcomeMessage = "Hey you Welcome to TCP-Chat!\n" +
 		"    _nnnn_\n" +
 		"    dGGGGMMb\n" +
 		"   @p~qp~~qMb\n" +

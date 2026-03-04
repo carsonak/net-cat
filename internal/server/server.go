@@ -4,22 +4,24 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"strings"
+	"sync/atomic"
 )
 
 type Server struct {
 	net.Listener
-	configs        Config
-	logger         *Logger
-	chatRooms      *map[string]*ChatRoom
-	maxConnections int
+	configs    Config
+	logger     *Logger
+	chatRooms  *map[string]*ChatRoom
+	connsCount atomic.Int32
 }
 
+// NewServer initialises the Listener, the global logger and the general chat room for the server.
 func NewServer(configs Config) (*Server, error) {
 	if len(configs.Port) < 1 {
 		configs.Port = PortDefault
 	}
 
+	// New tcp listener on localhost:<port>
 	listener, err := net.Listen("tcp", ":"+configs.Port)
 	if err != nil {
 		return nil, err
@@ -30,18 +32,26 @@ func NewServer(configs Config) (*Server, error) {
 		return nil, err
 	}
 
-	general := NewChatRoom(configs.MaxConnections)
+	go logger.Run() // start the logs channel listener.
 
-	return &Server{
-		Listener:       listener,
-		configs:        configs,
-		logger:         logger,
-		chatRooms:      &map[string]*ChatRoom{"general": &general},
-		maxConnections: configs.MaxConnections,
-	}, nil
+	general := NewChatRoom("general", configs.MaxConnections, logger)
+	server := Server{
+		Listener:  listener,
+		configs:   configs,
+		logger:    logger,
+		chatRooms: &map[string]*ChatRoom{general.name: general},
+	}
+
+	go general.Run(&server) // start the chat room channels listener.
+
+	log.Println("Listening on the port :" + configs.Port)
+
+	return &server, nil
 }
 
-func (s *Server) Run() error {
+// Run accepts and initialises new Client connections.
+// This method should be run as a goroutine.
+func (s *Server) Run() {
 	for {
 		conn, err := s.Accept()
 		if err != nil {
@@ -49,44 +59,28 @@ func (s *Server) Run() error {
 			continue
 		}
 
+		if s.configs.MaxConnections > 0 && s.configs.MaxConnections >= s.connsCount.Load() {
+			fmt.Fprintln(conn, "Max connections reached. Try again later.")
+			conn.Close()
+			continue
+		}
+
+		s.connsCount.Add(1)
 		client := NewClient(conn, (*s.chatRooms)["general"])
 
 		client.room.Register <- client
 
 		log.Println("New client connected:", conn.RemoteAddr())
-		go client.ReadMessages(s)
-		go client.WriteMessages()
+
+		go client.ReadMessages(s) // start the connection reader
+		go client.WriteMessages() // start the broadcast writer
 	}
 }
 
-func (s *Server) HandleConnection(conn net.Conn) {
-	defer s.Drop(conn)
+func (s *Server) Stop() {
+	panic("Not implemented")
 
-	for {
-		message, err := reader.ReadString('\n')
-		if err != nil {
-			log.Println("Error reading from connection:", err)
-			s.printToAll(conn, fmt.Sprintf("%s has left the chat.\n", name))
-			return
-		}
-
-		message = strings.TrimSpace(message)
-
-		if message == "" {
-			continue
-		}
-
-		s.printToAll(conn, fmt.Sprintf("%s: %s\n", name, message))
-	}
-}
-
-func (s *Server) printToAll(sender net.Conn, message string) {
-	for _, conn := range s.All() {
-		if conn == sender {
-			continue
-		}
-
-		log.SetOutput(conn)
-		log.Print(message)
-	}
+	// Safely terminate all rooms
+	// Close the logger
+	// Close the listener
 }

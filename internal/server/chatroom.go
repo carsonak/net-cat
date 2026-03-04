@@ -3,51 +3,63 @@ package server
 type empty struct{}
 
 type ChatRoom struct {
-	name     string
-	chatters map[*Client]empty
-	history  []string
+	name     string            // name of the current ChatRoom.
+	chatters map[*Client]empty // map of clients in the ChatRoom for fast lookup times.
+	history  []string          // list of past messages sent to the ChatRoom.
+	logger   *Logger
 
-	logger     chan Message
-	Register   chan *Client
-	unregister chan *Client
-	broadcast  chan Message
+	Register   chan *Client // the server sends clients who want to join the room here.
+	Unregister chan *Client // clients to be removed from the chatroom are sent here.
+	Broadcast  chan Message // all clients send their messages to this channel.
 }
 
-func NewChatRoom(maxConnections int) *ChatRoom {
+func NewChatRoom(name string, maxConnections int32, logger *Logger) *ChatRoom {
 	return &ChatRoom{
+		name:   name,
+		logger: logger,
+
 		Register:   make(chan *Client, maxConnections),
-		unregister: make(chan *Client, maxConnections),
-		broadcast:  make(chan Message, 1024),
-		logger:     make(chan Message, 1024),
+		Unregister: make(chan *Client, maxConnections),
+		Broadcast:  make(chan Message, MaxBufferedMessages),
 	}
 }
 
-func (cr *ChatRoom) Run() {
+// Run listens to the register, unregister and broadcast channels of the
+func (cr *ChatRoom) Run(s *Server) {
+	defer cr.terminate(s)
+
 	select {
 	case newClient := <-cr.Register:
 		_ = newClient
-		// add client to cr.chatters
-
-		// fmt.Fprintln(conn, WelcomeMessage)
-		// fmt.Fprint(conn, NamePrompt)
-		// 	name, err := newClient.reader.ReadString('\n') // reads the users name
-		// if err != nil {
-		// 	return nil, err
-		// }
-
-		// newClient.name = strings.TrimSpace(name)                           // maps the tcp connection to the users name
-		// newClient.room.broadcast <- fmt.Sprintf("%s Has joined our chat!\n", name) // broadcasts to all users that a new user has joined the chat
-
-		// send history to newClient.Receive
-		// broadcast
-	case toRemove := <-cr.unregister:
+		// send new client the welcome message and prompt for name
+		// update newClient with their name
+		// add client to the list of chatters
+		// send history to the clients receive channel
+		// broadcast client has joined
+	case toRemove := <-cr.Unregister:
 		_ = toRemove
-		// delete from chatters
-		// close toRemove.Receive
-		// broadcast
-	case newMessage := <-cr.broadcast:
+		// drop client from the chat room
+		// broadcast client has left the chat room
+	case newMessage := <-cr.Broadcast:
 		_ = newMessage
-		// append to history
-		// broadcast to everyone except sender
+		// append message to history
+		// send message to logs channel
+		// broadcast message to everyone else except sender
 	}
+}
+
+// DropClient
+func (cr *ChatRoom) dropClient(client *Client) {
+	panic("Not Implemented")
+
+	// delete client from chatters list
+	// close close the client's receive channel
+	// https://go.dev/tour/concurrency/4
+}
+
+func (cr *ChatRoom) terminate(s *Server) {
+	panic("Not implemented")
+
+	// Safely kick all chatroom members from the room.
+	// Safely remove this room from the list of rooms in the server.
 }
