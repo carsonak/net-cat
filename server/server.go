@@ -7,10 +7,14 @@ import (
 	"net"
 	"os"
 	"strings"
+
+	"net-cat/internal/server"
 )
 
+func ParseArgs(args []string) (server.Config, error)
+
 func main() {
-	port := "8989"
+	port := server.PortDefault
 
 	if len(os.Args) == 2 {
 		port = os.Args[1]
