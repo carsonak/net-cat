@@ -1,111 +1,51 @@
 package main
 
 import (
-	"bufio"
+	"errors"
 	"fmt"
 	"log"
-	"net"
 	"os"
-	"strings"
 
 	"net-cat/internal/server"
 )
 
-func ParseArgs(args []string) (server.Config, error)
-
-func main() {
-	port := server.PortDefault
-
-	if len(os.Args) == 2 {
-		port = os.Args[1]
-	} else if len(os.Args) > 2 {
-		fmt.Println("[USAGE]: ./TCPChat $port")
-		return
+func ParseArgs(args []string) (server.Config, error) {
+	if len(args) > 1 {
+		return server.Config{}, errors.New("[USAGE]: ./TCPChat $port")
 	}
 
-	listener, err := net.Listen("tcp", ":"+port)
+	configs := server.Config{Port: server.PortDefault}
+
+	if len(args) == 1 {
+		configs.Port = args[0]
+	}
+
+	return configs, nil
+}
+
+func main() {
+	configs, err := ParseArgs(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	s, err := server.New(configs)
 	if err != nil {
 		log.Fatal("Error starting server:", err)
 	}
-	defer listener.Close()
-	fmt.Println("Listening on the port :" + port)
+	defer s.Close()
 
-	connections := map[net.Conn]string{}
+	log.Println("Listening on the port :" + configs.Port)
 
 	for {
-		conn, err := listener.Accept()
+		conn, err := s.Accept()
 		if err != nil {
 			log.Println("Error accepting connection:", err)
 			continue
 		}
 
-		fmt.Println("New client connected:", conn.RemoteAddr())
-		go handleConnection(connections, conn)
-	}
-}
-
-func handleConnection(connections map[net.Conn]string, conn net.Conn) {
-	defer conn.Close()
-
-	logo := "Hey you Welcome to TCP-Chat!\n" +
-		"    _nnnn_\n" +
-		"    dGGGGMMb\n" +
-		"   @p~qp~~qMb\n" +
-		"   M|@||@) M|\n" +
-		"   @,----.JM|\n" +
-		"  JS^\\__/  qKL\n" +
-		" dZP        qKRb\n" +
-		"dZP          qKKb\n" +
-		"fZP            SMMb\n" +
-		"HZM            MMMM\n" +
-		"FqM            MMMM\n" +
-		" | \".        |\\dS\"qML\n" +
-		"|    `.        | `' \\Zq\n" +
-		"_)      \\.___.,|     .'\n" +
-		"\\____   )MMMMMP|   .'\n" +
-		"      `-'       `--'\n"
-
-	fmt.Fprintln(conn, logo)
-	fmt.Fprint(conn, "Enter your name: ")
-
-	reader := bufio.NewReader(conn)
-	name, err := reader.ReadString('\n') //reads the users name
-	if err != nil {
-		return
-
-
-	}
-
-	name = strings.TrimSpace(name) 
-	connections[conn] = name //maps the tcp connection to the users name
-	printToAll(connections, conn, fmt.Sprintf("%s Has joined our chat!\n", name)) //broadcasts to all users that a new user has joined the chat
-
-	for {
-		message, err := reader.ReadString('\n')
-		if err != nil {
-			printToAll(connections, conn,
-            fmt.Sprintf("%s has left the chat.\n", name))
-        delete(connections, conn)
-        return
-		}
-
-		message = strings.TrimSpace(message)
-
-		if message == "" {
-			continue
-		}
-		
-		printToAll(connections, conn, fmt.Sprintf("%s: %s\n", name, message))
-	}
-}
-
-func printToAll(connections map[net.Conn]string, sender net.Conn, message string) {
-	for conn := range connections {
-		if conn == sender {
-			continue
-		}
-
-		log.SetOutput(conn)
-		log.Print(message)
+		log.Println("New client connected:", conn.RemoteAddr())
+		go s.HandleConnection(conn)
 	}
 }

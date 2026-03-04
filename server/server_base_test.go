@@ -20,11 +20,19 @@ import (
 
 const testTimeout = 3 * time.Second
 
+// listenAddr returns the server's listening address as a plain string,
+// e.g. "[::]:8989".  server.Server embeds net.Listener whose Addr() returns
+// net.Addr, so this thin wrapper avoids scattering .String() calls everywhere.
+func listenAddr(s *server.Server) string {
+	return s.Listener.Addr().String()
+}
+
 // startTestServer starts a Server on a random OS-chosen port and registers
 // a cleanup hook that calls Stop() when the test finishes.
 func startTestServer(t *testing.T, cfg server.Config) *server.Server {
 	t.Helper()
-	s, err := server.New("0", cfg)
+	cfg.Port = "0" // let the OS pick a free port
+	s, err := server.New(cfg)
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
@@ -138,20 +146,20 @@ func joinChat(t *testing.T, conn net.Conn, r *bufio.Reader, name string) string 
 
 func TestDefaultPort(t *testing.T) {
 	// Attempt to bind on 8989; skip gracefully if the port is already taken.
-	s, err := server.New("", server.Config{})
+	s, err := server.New(server.Config{}) // Port "" → PortDefault
 	if err != nil {
 		t.Skipf("port 8989 unavailable (%v) - skipping default-port test", err)
 	}
 	defer s.Stop()
 
-	if !strings.HasSuffix(s.Addr(), ":"+server.PortDefault) {
-		t.Errorf("expected server on port %s, got addr %s", server.PortDefault, s.Addr())
+	if !strings.HasSuffix(listenAddr(s), ":"+server.PortDefault) {
+		t.Errorf("expected server on port %s, got addr %s", server.PortDefault, listenAddr(s))
 	}
 }
 
 func TestCustomPort(t *testing.T) {
 	s := startTestServer(t, server.Config{})
-	addr := s.Addr()
+	addr := listenAddr(s)
 
 	// addr looks like "[::]:NNNNN" or "0.0.0.0:NNNNN"
 	_, port, err := net.SplitHostPort(addr)
@@ -181,7 +189,7 @@ func TestParseArgs(t *testing.T) {
 		wantPort    string
 		wantErrText string
 	}{
-		{"no args → default", []string{}, "", ""},
+		{"no args → default", []string{}, server.PortDefault, ""},
 		{"one valid port", []string{"9090"}, "9090", ""},
 		{"two args → usage error", []string{"9090", "extra"}, "", usageMsg},
 		{"three args → usage error", []string{"a", "b", "c"}, "", usageMsg},
@@ -220,7 +228,7 @@ func TestParseArgs(t *testing.T) {
 
 func TestConnectionSendsLogoAndPrompt(t *testing.T) {
 	s := startTestServer(t, server.Config{})
-	conn, r := dialClient(t, s.Addr())
+	conn, r := dialClient(t, listenAddr(s))
 
 	output := readUntilConn(t, conn, r, server.NamePrompt, testTimeout)
 
@@ -243,7 +251,7 @@ func TestConcurrentClients(t *testing.T) {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			conn, r := dialClient(t, s.Addr())
+			conn, r := dialClient(t, listenAddr(s))
 			name := fmt.Sprintf("user%d", id)
 			joinChat(t, conn, r, name)
 			// send one message and disconnect
@@ -273,11 +281,11 @@ func TestMessageFormat(t *testing.T) {
 	s := startTestServer(t, server.Config{})
 
 	// Alice connects
-	connA, rA := dialClient(t, s.Addr())
+	connA, rA := dialClient(t, listenAddr(s))
 	joinChat(t, connA, rA, "Alice")
 
 	// Bob connects
-	connB, rB := dialClient(t, s.Addr())
+	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Bob")
 
 	// drain join notification at Alice's side
@@ -303,13 +311,13 @@ func TestMessageFormat(t *testing.T) {
 func TestBroadcastToOthersOnly(t *testing.T) {
 	s := startTestServer(t, server.Config{})
 
-	connA, rA := dialClient(t, s.Addr())
+	connA, rA := dialClient(t, listenAddr(s))
 	joinChat(t, connA, rA, "Alice")
 
-	connB, rB := dialClient(t, s.Addr())
+	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Bob")
 
-	connC, rC := dialClient(t, s.Addr())
+	connC, rC := dialClient(t, listenAddr(s))
 	joinChat(t, connC, rC, "Carol")
 
 	// drain join notifications
@@ -344,10 +352,10 @@ func TestBroadcastToOthersOnly(t *testing.T) {
 func TestEmptyMessageNotBroadcast(t *testing.T) {
 	s := startTestServer(t, server.Config{})
 
-	connA, rA := dialClient(t, s.Addr())
+	connA, rA := dialClient(t, listenAddr(s))
 	joinChat(t, connA, rA, "Alice")
 
-	connB, rB := dialClient(t, s.Addr())
+	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Bob")
 
 	// drain join notification
@@ -378,10 +386,10 @@ func TestEmptyMessageNotBroadcast(t *testing.T) {
 func TestChatHistoryDeliveredToNewClient(t *testing.T) {
 	s := startTestServer(t, server.Config{})
 
-	connA, rA := dialClient(t, s.Addr())
+	connA, rA := dialClient(t, listenAddr(s))
 	joinChat(t, connA, rA, "Alice")
 
-	connB, rB := dialClient(t, s.Addr())
+	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Bob")
 	// drain join notification at Alice
 	readUntilConn(t, connA, rA, "joined", testTimeout)
@@ -393,7 +401,7 @@ func TestChatHistoryDeliveredToNewClient(t *testing.T) {
 	readUntilConn(t, connA, rA, "second message", testTimeout)
 
 	// Carol joins later and should receive the history
-	connC, rC := dialClient(t, s.Addr())
+	connC, rC := dialClient(t, listenAddr(s))
 	carolGreeting := joinChat(t, connC, rC, "Carol")
 	// History might be sent right after the name is accepted;
 	// read more data before asserting.
@@ -411,11 +419,11 @@ func TestChatHistoryDeliveredToNewClient(t *testing.T) {
 func TestJoinNotification(t *testing.T) {
 	s := startTestServer(t, server.Config{})
 
-	connA, rA := dialClient(t, s.Addr())
+	connA, rA := dialClient(t, listenAddr(s))
 	joinChat(t, connA, rA, "Alice")
 
 	// Bob joins
-	connB, rB := dialClient(t, s.Addr())
+	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Bob")
 
 	// Alice must receive a notification mentioning Bob's name.
@@ -429,10 +437,10 @@ func TestJoinNotification(t *testing.T) {
 func TestLeaveNotification(t *testing.T) {
 	s := startTestServer(t, server.Config{})
 
-	connA, rA := dialClient(t, s.Addr())
+	connA, rA := dialClient(t, listenAddr(s))
 	joinChat(t, connA, rA, "Alice")
 
-	connB, rB := dialClient(t, s.Addr())
+	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Bob")
 	// drain join notification
 	readUntilConn(t, connA, rA, "Bob", testTimeout)
@@ -450,13 +458,13 @@ func TestLeaveNotification(t *testing.T) {
 func TestRemainingClientsUnaffectedAfterDisconnect(t *testing.T) {
 	s := startTestServer(t, server.Config{})
 
-	connA, rA := dialClient(t, s.Addr())
+	connA, rA := dialClient(t, listenAddr(s))
 	joinChat(t, connA, rA, "Alice")
 
-	connB, rB := dialClient(t, s.Addr())
+	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Bob")
 
-	connC, rC := dialClient(t, s.Addr())
+	connC, rC := dialClient(t, listenAddr(s))
 	joinChat(t, connC, rC, "Carol")
 
 	// drain notifications
@@ -503,14 +511,14 @@ func TestDefaultConnectionLimit(t *testing.T) {
 
 	// Fill up to the limit
 	for i := 0; i < defaultMax; i++ {
-		conn, r := dialClient(t, s.Addr())
+		conn, r := dialClient(t, listenAddr(s))
 		joinChat(t, conn, r, fmt.Sprintf("user%d", i))
 		conns = append(conns, conn)
 	}
 
 	// The 11th connection should be rejected (closed immediately or
 	// receive a "server is full" style message).
-	extra, err := net.DialTimeout("tcp", s.Addr(), testTimeout)
+	extra, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
 	if err != nil {
 		// Connection refused - that is acceptable rejection.
 		return
@@ -552,13 +560,13 @@ func TestConfigurableLimitEnforced(t *testing.T) {
 	})
 
 	for i := 0; i < limit; i++ {
-		conn, r := dialClient(t, s.Addr())
+		conn, r := dialClient(t, listenAddr(s))
 		joinChat(t, conn, r, fmt.Sprintf("u%d", i))
 		conns = append(conns, conn)
 	}
 
 	// (limit+1)-th client must be rejected
-	extra, err := net.DialTimeout("tcp", s.Addr(), testTimeout)
+	extra, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
 	if err != nil {
 		return // refused == rejected, test passes
 	}
@@ -592,7 +600,7 @@ func TestUnlimitedConnections(t *testing.T) {
 	})
 
 	for i := 0; i < numClients; i++ {
-		conn, r := dialClient(t, s.Addr())
+		conn, r := dialClient(t, listenAddr(s))
 		got := readUntilConn(t, conn, r, server.NamePrompt, testTimeout)
 		if !strings.Contains(got, server.NamePrompt) {
 			t.Fatalf("client %d rejected (server prompt not received); unlimited mode broken", i)
@@ -612,10 +620,10 @@ func TestNameChangeCommand(t *testing.T) {
 
 	s := startTestServer(t, server.Config{})
 
-	connA, rA := dialClient(t, s.Addr())
+	connA, rA := dialClient(t, listenAddr(s))
 	joinChat(t, connA, rA, "Alice")
 
-	connB, rB := dialClient(t, s.Addr())
+	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Bob")
 
 	// drain join notification
@@ -659,10 +667,10 @@ func TestCommandPrefixConstant(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := startTestServer(t, server.Config{})
 
-			connA, rA := dialClient(t, s.Addr())
+			connA, rA := dialClient(t, listenAddr(s))
 			joinChat(t, connA, rA, "Alpha")
 
-			connB, rB := dialClient(t, s.Addr())
+			connB, rB := dialClient(t, listenAddr(s))
 			joinChat(t, connB, rB, "Beta")
 
 			readUntilConn(t, connA, rA, "Beta", testTimeout)
@@ -682,13 +690,13 @@ func TestNameChangeNotifiesOthers(t *testing.T) {
 	prefix := string(server.CommandPrefix)
 	s := startTestServer(t, server.Config{})
 
-	connA, rA := dialClient(t, s.Addr())
+	connA, rA := dialClient(t, listenAddr(s))
 	joinChat(t, connA, rA, "Foo")
 
-	connB, rB := dialClient(t, s.Addr())
+	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Bar")
 
-	connC, rC := dialClient(t, s.Addr())
+	connC, rC := dialClient(t, listenAddr(s))
 	joinChat(t, connC, rC, "Baz")
 
 	// drain join notifications
@@ -728,7 +736,7 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 	}
 	clients := make([]client, numSenders)
 	for i := range clients {
-		conn, r := dialClient(t, s.Addr())
+		conn, r := dialClient(t, listenAddr(s))
 		joinChat(t, conn, r, fmt.Sprintf("sender%d", i))
 		clients[i] = client{conn, r}
 	}
@@ -804,11 +812,11 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 func TestServerGracefulOnSuddenDisconnect(t *testing.T) {
 	s := startTestServer(t, server.Config{})
 
-	connA, rA := dialClient(t, s.Addr())
+	connA, rA := dialClient(t, listenAddr(s))
 	joinChat(t, connA, rA, "Alice")
 
 	// Bob connects and immediately kills the TCP connection
-	connB, err := net.DialTimeout("tcp", s.Addr(), testTimeout)
+	connB, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -817,7 +825,7 @@ func TestServerGracefulOnSuddenDisconnect(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 
 	// Alice must still be connected and reachable
-	connC, rC := dialClient(t, s.Addr())
+	connC, rC := dialClient(t, listenAddr(s))
 	joinChat(t, connC, rC, "Carol")
 	token := "serveralive"
 	sendLine(t, connC, token)
