@@ -38,14 +38,5 @@ func main() {
 
 	log.Println("Listening on the port :" + configs.Port)
 
-	for {
-		conn, err := s.Accept()
-		if err != nil {
-			log.Println("Error accepting connection:", err)
-			continue
-		}
-
-		log.Println("New client connected:", conn.RemoteAddr())
-		go s.HandleConnection(conn)
-	}
+	err = s.Run()
 }

@@ -244,7 +244,7 @@ func TestConnectionSendsLogoAndPrompt(t *testing.T) {
 // Run with -race to detect data races.
 func TestConcurrentClients(t *testing.T) {
 	const numClients = 5
-	s := startTestServer(t, server.Config{MaxClients: numClients})
+	s := startTestServer(t, server.Config{MaxConnections: numClients})
 
 	var wg sync.WaitGroup
 	for i := 0; i < numClients; i++ {
@@ -550,7 +550,7 @@ func TestDefaultConnectionLimit(t *testing.T) {
 
 func TestConfigurableLimitEnforced(t *testing.T) {
 	const limit = 3
-	s := startTestServer(t, server.Config{MaxClients: limit})
+	s := startTestServer(t, server.Config{MaxConnections: limit})
 
 	var conns []net.Conn
 	t.Cleanup(func() {
@@ -590,7 +590,7 @@ func TestUnlimitedConnections(t *testing.T) {
 	// MaxClients == 0 means unlimited. We test with more connections than the
 	// default cap (10) to prove the limit is not applied.
 	const numClients = 12
-	s := startTestServer(t, server.Config{MaxClients: 0})
+	s := startTestServer(t, server.Config{MaxConnections: 0})
 
 	var conns []net.Conn
 	t.Cleanup(func() {

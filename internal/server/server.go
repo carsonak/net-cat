@@ -1,22 +1,21 @@
 package server
 
 import (
-	"bufio"
 	"fmt"
-	"iter"
 	"log"
 	"net"
 	"strings"
 )
 
-type empty struct{}
-
 type Server struct {
-	connections map[net.Conn]empty
 	net.Listener
+	configs        Config
+	logger         *Logger
+	chatRooms      *map[string]*ChatRoom
+	maxConnections int
 }
 
-func New(configs Config) (*Server, error) {
+func NewServer(configs Config) (*Server, error) {
 	if len(configs.Port) < 1 {
 		configs.Port = PortDefault
 	}
@@ -26,62 +25,42 @@ func New(configs Config) (*Server, error) {
 		return nil, err
 	}
 
-	return &Server{Listener: listener}, nil
-}
-
-func (s *Server) Accept() (net.Conn, error) {
-	conn, err := s.Listener.Accept()
-
-	if err == nil {
-		s.connections[conn] = empty{}
+	logger, err := NewLogger(configs.LogFile)
+	if err != nil {
+		return nil, err
 	}
 
-	return conn, err
+	general := NewChatRoom(configs.MaxConnections)
+
+	return &Server{
+		Listener:       listener,
+		configs:        configs,
+		logger:         logger,
+		chatRooms:      &map[string]*ChatRoom{"general": &general},
+		maxConnections: configs.MaxConnections,
+	}, nil
 }
 
-func (s *Server) Drop(conn net.Conn) error {
-	err := conn.Close()
-
-	delete(s.connections, conn)
-	return err
-}
-
-func (s *Server) Stop() error {
-	for conn := range s.connections {
-		conn.Close()
-	}
-
-	s.connections = map[net.Conn]empty{}
-	return s.Listener.Close()
-}
-
-func (s *Server) All() iter.Seq2[int, net.Conn] {
-	return func(yield func(int, net.Conn) bool) {
-		i := 0
-		for conn := range s.connections {
-			if !yield(i, conn) {
-				return
-			}
-
-			i++
+func (s *Server) Run() error {
+	for {
+		conn, err := s.Accept()
+		if err != nil {
+			log.Println("Error accepting connection:", err)
+			continue
 		}
+
+		client := NewClient(conn, (*s.chatRooms)["general"])
+
+		client.room.Register <- client
+
+		log.Println("New client connected:", conn.RemoteAddr())
+		go client.ReadMessages(s)
+		go client.WriteMessages()
 	}
 }
 
 func (s *Server) HandleConnection(conn net.Conn) {
 	defer s.Drop(conn)
-	fmt.Fprintln(conn, WelcomeMessage)
-	fmt.Fprint(conn, NamePrompt)
-
-	reader := bufio.NewReader(conn)
-	name, err := reader.ReadString('\n') // reads the users name
-	if err != nil {
-		log.Println("Error reading from connection:", err)
-		return
-	}
-
-	name = strings.TrimSpace(name)                                     // maps the tcp connection to the users name
-	s.printToAll(conn, fmt.Sprintf("%s Has joined our chat!\n", name)) // broadcasts to all users that a new user has joined the chat
 
 	for {
 		message, err := reader.ReadString('\n')
