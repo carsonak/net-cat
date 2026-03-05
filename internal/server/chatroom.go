@@ -1,65 +1,93 @@
 package server
 
+// empty is a zero-size sentinel type. It can be used as a value where it
+// doesn't matter what the value is.
 type empty struct{}
 
+// ChatRoom is a hub for conversations.
+// One goroutine runs the method Run() and all state changes go through
+// its channels so no extra locking is needed for chatters or history.
 type ChatRoom struct {
-	name     string            // name of the current ChatRoom.
-	chatters map[*Client]empty // map of clients in the ChatRoom for fast lookup times.
-	history  []string          // list of past messages sent to the ChatRoom.
-	logger   *Logger
+	name   string
+	logger *Logger
+	// chatters holds every client currently in this room.
+	chatters map[*Client]empty
+	// history is a flat slice of every ChatFormat()-ted message ever sent to
+	// this room. New clients receive it in full on join so they see the
+	// back-log.
+	history []string
+	// done is used to ask the event loop to exit gracefully.
+	// Using a channel (rather than a boolean + mutex) means the Run() method
+	// can select on it alongside Register/Unregister/Broadcast without polling.
+	done chan empty
 
-	Register   chan *Client // the server sends clients who want to join the room here.
-	Unregister chan *Client // clients to be removed from the chatroom are sent here.
-	Broadcast  chan Message // all clients send their messages to this channel.
+	Register   chan *Client // Server sends a new *Client here.
+	Unregister chan *Client // Client.drop() sends itself here before closing.
+	Broadcast  chan Message // Client sends outgoing messages here.
 }
 
-func NewChatRoom(name string, maxConnections int32, logger *Logger) *ChatRoom {
-	return &ChatRoom{
-		name:   name,
-		logger: logger,
+// NewChatRoom allocates a ChatRoom with all channels initialised.
+func NewChatRoom(name string, chanBufferSize int32, logger *Logger) *ChatRoom {
+	if chanBufferSize < MaxBufferedClients {
+		chanBufferSize = MaxBufferedClients
+	}
 
-		Register:   make(chan *Client, maxConnections),
-		Unregister: make(chan *Client, maxConnections),
+	return &ChatRoom{
+		name:     name,
+		logger:   logger,
+		chatters: make(map[*Client]empty),
+
+		done:       make(chan empty),
+		Register:   make(chan *Client, chanBufferSize),
+		Unregister: make(chan *Client, chanBufferSize),
 		Broadcast:  make(chan Message, MaxBufferedMessages),
 	}
 }
 
-// Run listens to the register, unregister and broadcast channels of the
+// Run handles adding new users to the ChatRoom and broadcasting messages.
 func (cr *ChatRoom) Run(s *Server) {
-	defer cr.terminate(s)
+	panic("Not Implemented")
 
-	select {
-	case newClient := <-cr.Register:
-		_ = newClient
-		// send new client the welcome message and prompt for name
-		// update newClient with their name
-		// add client to the list of chatters
-		// send history to the clients receive channel
-		// broadcast client has joined
-	case toRemove := <-cr.Unregister:
-		_ = toRemove
-		// drop client from the chat room
-		// broadcast client has left the chat room
-	case newMessage := <-cr.Broadcast:
-		_ = newMessage
-		// append message to history
-		// send message to logs channel
-		// broadcast message to everyone else except sender
-	}
+	// defer cr.terminate(s)
+
+	// Loop indefinitely:
+	// 	select on the 4 channels:
+	// 	case <-cr.done:
+	// 		if this unblocks then the ChatRoom must close immediately, break the
+	//		loop.
+	// 	case newClient := <-cr.Register:
+	//  	1. Insert newClient into chatters.
+	//  	2. Send every entry in history to newClient.Receive so they see the
+	// 			backlog.
+	//  	3. Send a "<name> has joined our chat..." notification to every chatter
+	// 			except newClient.
+	//	case toRemove := <-cr.Unregister:
+	//  	1. Call dropClient(toRemove) if toRemove is in chatters.
+	//  	2. Send a "<name> has left our chat..." notification to all remaining
+	// 			chatters.
+	// 	case msg := <-cr.Broadcast:
+	//  	1. get the formatted message from msg.ChatFormat()
+	//  	2. Append the formatted string to history.
+	//  	3. If cr.logger != nil, send msg.LogFormat() to cr.logger.Logs.
+	//  	4. Send the formatted string to every chatter except msg.Sender.
 }
 
-// DropClient
+// dropClient removes a client from the chatters map and closes its Receive
+// channel in one step.
 func (cr *ChatRoom) dropClient(client *Client) {
 	panic("Not Implemented")
 
-	// delete client from chatters list
-	// close close the client's receive channel
+	// Closing Receive is the signal that causes WriteMessages to return.
 	// https://go.dev/tour/concurrency/4
 }
 
+// terminate runs after the event loop exits and ensures no goroutines are
+// left blocked on a Receive channel.
 func (cr *ChatRoom) terminate(s *Server) {
-	panic("Not implemented")
+	panic("Not Implemented")
 
-	// Safely kick all chatroom members from the room.
-	// Safely remove this room from the list of rooms in the server.
+	//  1. Range over cr.chatters and close each chatter's Receive channel so
+	//     their WriteMessages goroutines can exit cleanly.
+	//  2. Set cr.chatters = nil (avoids stale references).
+	//  3. Safely delete this room from s.chatRooms. Use mutexes.
 }

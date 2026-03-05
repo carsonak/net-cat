@@ -35,5 +35,5 @@ func main() {
 	}
 	defer s.Stop()
 
-	s.Run() // start the connection listener
+	s.Run() // Blocks until Stop() is called externally.
 }

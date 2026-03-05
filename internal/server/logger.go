@@ -2,47 +2,67 @@ package server
 
 import (
 	"bufio"
+	"io"
 	"os"
 )
 
+// Logger serialises all disk writes through a single goroutine (Run) so that
+// concurrent senders never interleave partial lines in the log file.
 type Logger struct {
-	file   *os.File      // Open file backing the writer.
-	writer *bufio.Writer // Buffered file writer for performance.
+	file   *os.File      // Backing file handle. nil means output is discarded.
+	writer *bufio.Writer // Buffered writer layered on top of file for performance.
 
-	Logs chan string // All logs to be recorded are sent in via this channel.
+	// Logs is the inbound channel. Callers send formatted log strings here.
+	// The channel is buffered (MaxBufferedMessages) so senders rarely block.
+	// The OWNER of the Logger (the Server) is responsible for closing this
+	// channel. https://go.dev/tour/concurrency/4
+	Logs chan string
 }
 
-// NewLogger opens the given file for writing, initialises a buffered writer and
-// a buffered channel for receiving logs.
+// NewLogger initialises a Logger that appends to filename.
 func NewLogger(filename string) (*Logger, error) {
-	// Open filename for writing only, appending to it if it exist, creating it if it doesn't.
-	file, err := os.OpenFile(filename, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
-	if err != nil {
-		return nil, err
+	var file *os.File
+	writer := bufio.NewWriter(io.Discard)
+
+	if len(filename) > 0 {
+		file, err := os.OpenFile(filename, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+		if err != nil {
+			return nil, err
+		}
+
+		writer = bufio.NewWriter(file)
 	}
 
 	return &Logger{
 		file:   file,
-		writer: bufio.NewWriter(file),
-		Logs:   make(chan string, MaxBufferedMessages),
+		writer: writer,
+
+		Logs: make(chan string, MaxBufferedMessages),
 	}, nil
 }
 
-// Run reads logs on the Logs channel and writes them to the file.
-// This method should be run as a goroutine.
+// Run is a writer goroutine for the Logger.
+// It must be started with `go logger.Run()` after NewLogger returns.
 func (l *Logger) Run() {
 	panic("Not Implemented")
 
-	// defer l.Close()
+	//  defer l.Close()
 
-	// In a loop:
-	// 1. Read from the Logs channel
-	// 2. Write to the file
+	//  Range over the Logs channel
+	// 		Println any string that arrives to the buffered writer.
+
+	// When the Logs channel is closed (by Server.Stop), the range loop ends
+	// and the deferred Close() fires.
 }
 
+// Close flushes any buffered data and closes the backing file.
+// It is called by Run via defer — do NOT call it directly while Run is still
+// alive or you risk a double-close.
 func (l *Logger) Close() {
 	// The Logs channel should be closed by the sender (i.e, the chat room).
 	// https://go.dev/tour/concurrency/4
 	l.writer.Flush()
-	l.file.Close()
+	if l.file != nil {
+		l.file.Close()
+	}
 }

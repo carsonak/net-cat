@@ -3,6 +3,7 @@ package server
 const (
 	MaxBufferedMessages = 1 << 8
 	MaxClientsDefault   = 10
+	MaxBufferedClients  = 8
 
 	CommandPrefix  = '~'
 	PortDefault    = "8989"
