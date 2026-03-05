@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"fmt"
 	"log"
 	"net"
@@ -32,7 +33,7 @@ func NewServer(configs Config) (*Server, error) {
 		return nil, err
 	}
 
-	go logger.Run() // start the logs channel listener.
+	// go logger.Run() // start the logs channel listener.
 
 	general := NewChatRoom("general", configs.MaxConnections, logger)
 	server := Server{
@@ -59,21 +60,26 @@ func (s *Server) Run() {
 			continue
 		}
 
-		if s.configs.MaxConnections > 0 && s.configs.MaxConnections >= s.connsCount.Load() {
-			fmt.Fprintln(conn, "Max connections reached. Try again later.")
+		clientReader := bufio.NewReader(conn)
+		clientWriter := bufio.NewWriter(conn)
+
+		if s.configs.MaxConnections > 0 && s.connsCount.Load() >= s.configs.MaxConnections {
+			fmt.Fprintln(clientWriter, "Max connections reached. Try again later.")
+			clientWriter.Flush()
 			conn.Close()
 			continue
 		}
 
 		s.connsCount.Add(1)
-		client := NewClient(conn, (*s.chatRooms)["general"])
+		client := NewClient(conn, (*s.chatRooms)["general"], clientReader, clientWriter)
+
+		// start the broadcast writer before registering client
+		go client.WriteMessages(s)
 
 		client.room.Register <- client
+		go client.ReadMessages(s) // start the connection reader
 
 		log.Println("New client connected:", conn.RemoteAddr())
-
-		go client.ReadMessages(s) // start the connection reader
-		go client.WriteMessages() // start the broadcast writer
 	}
 }
 

@@ -2,6 +2,8 @@ package server
 
 import (
 	"bufio"
+	"fmt"
+	"io"
 	"os"
 )
 
@@ -15,15 +17,23 @@ type Logger struct {
 // NewLogger opens the given file for writing, initialises a buffered writer and
 // a buffered channel for receiving logs.
 func NewLogger(filename string) (*Logger, error) {
-	// Open filename for writing only, appending to it if it exist, creating it if it doesn't.
-	file, err := os.OpenFile(filename, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
-	if err != nil {
-		return nil, err
+	var file *os.File
+	writer := bufio.NewWriter(io.Discard)
+
+	if len(filename) > 0 {
+		var err error
+		// Open filename for writing only, appending to it if it exist, creating it if it doesn't.
+		file, err = os.OpenFile(filename, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+		if err != nil {
+			return nil, fmt.Errorf("NewLogger() error: %v", err)
+		}
+
+		writer = bufio.NewWriter(file)
 	}
 
 	return &Logger{
 		file:   file,
-		writer: bufio.NewWriter(file),
+		writer: writer,
 		Logs:   make(chan string, MaxBufferedMessages),
 	}, nil
 }

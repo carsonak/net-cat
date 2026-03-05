@@ -1,6 +1,12 @@
 package server
 
-type empty struct{}
+import (
+	"fmt"
+	"log"
+	"strings"
+)
+
+type empty struct{} // for memory optimazation
 
 type ChatRoom struct {
 	name     string            // name of the current ChatRoom.
@@ -14,9 +20,14 @@ type ChatRoom struct {
 }
 
 func NewChatRoom(name string, maxConnections int32, logger *Logger) *ChatRoom {
+	if maxConnections < MaxClientsDefault {
+		maxConnections = MaxClientsDefault
+	}
+
 	return &ChatRoom{
-		name:   name,
-		logger: logger,
+		name:     name,
+		logger:   logger,
+		chatters: make(map[*Client]empty),
 
 		Register:   make(chan *Client, maxConnections),
 		Unregister: make(chan *Client, maxConnections),
@@ -24,27 +35,80 @@ func NewChatRoom(name string, maxConnections int32, logger *Logger) *ChatRoom {
 	}
 }
 
-// Run listens to the register, unregister and broadcast channels of the
+// Run listens to the register, unregister and broadcast channels continously
 func (cr *ChatRoom) Run(s *Server) {
 	defer cr.terminate(s)
 
-	select {
-	case newClient := <-cr.Register:
-		_ = newClient
-		// send new client the welcome message and prompt for name
-		// update newClient with their name
-		// add client to the list of chatters
-		// send history to the clients receive channel
-		// broadcast client has joined
-	case toRemove := <-cr.Unregister:
-		_ = toRemove
-		// drop client from the chat room
-		// broadcast client has left the chat room
-	case newMessage := <-cr.Broadcast:
-		_ = newMessage
-		// append message to history
-		// send message to logs channel
-		// broadcast message to everyone else except sender
+	for {
+		select {
+
+		case newClient := <-cr.Register:
+			// send new client the welcome message and prompt for name
+			newClient.Receive <- WelcomeMessage
+			newClient.Receive <- NamePrompt
+			// update newClient with their name
+			name, err := newClient.Reader.ReadString('\n')
+			if err != nil {
+				log.Println("Failed to read from client connection:", err)
+				newClient.conn.Close()
+				continue
+			}
+
+			newClient.name = strings.TrimSpace(name)
+			// add client to the list of chatters
+			cr.chatters[newClient] = empty{}
+
+			// send history to the clients receive channel
+			for _, msg := range cr.history {
+				newClient.Receive <- msg
+			}
+
+			// broadcast client has joined
+			joinMsg := fmt.Sprintf("%s has joined the chat", newClient.name)
+			cr.Broadcast <- Message{sender: nil, message: joinMsg}
+
+			// go func(c *Client) {
+			// 	for msg := range c.Receive {
+			// 		fmt.Fprintln(c.conn, msg)
+			// 	}
+			// }(newClient)
+
+		case toRemove := <-cr.Unregister:
+			// drop client from the chat room
+			if _, ok := cr.chatters[toRemove]; ok {
+				delete(cr.chatters, toRemove)
+				close(toRemove.Receive)
+
+				// broadcast client has left the chat room
+				leaveMsg := fmt.Sprintf("%s has left the chat", toRemove.name)
+				cr.Broadcast <- Message{sender: nil, message: leaveMsg}
+
+			}
+		case newMessage := <-cr.Broadcast:
+			// ignore empty messsages
+			if strings.TrimSpace(newMessage.message) == "" {
+				continue
+			}
+
+			// append message to history
+			entry := fmt.Sprintf("%s:%s", newMessage.sender.name, newMessage.message)
+			if newMessage.sender != nil {
+				cr.history = append(cr.history, entry)
+			}
+
+			// send message to logs channel
+			if cr.logger != nil {
+				// Logger.Logs is a channel; send the formatted entry to it.
+				cr.logger.Logs <- entry
+			}
+
+			// broadcast message to everyone else except sender
+			for client := range cr.chatters {
+				if client != newMessage.sender {
+					client.Receive <- fmt.Sprintf("%s:%s", newMessage.sender.name, newMessage.message)
+				}
+			}
+		}
 	}
 }
 
