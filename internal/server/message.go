@@ -20,7 +20,9 @@ func (m *Message) ChatFormat() string {
 }
 
 func (m *Message) LogFormat() string {
-	panic("Not Implemented")
-
 	// [roomName][2020-01-20 15:48:41][client.name]:[client.message]
+
+	var formatedTimeStamp = m.timeStamp.Format("2006-01-02 15:04:05");
+	formattedLog := fmt.Sprintf("[%s] : [%s] : [%s] : [%s]", m.roomName, formatedTimeStamp, m.sender.name, m.message)
+	return formattedLog
 }
