@@ -132,4 +132,14 @@ func (cr *ChatRoom) stop(s *Server) {
 	//     their WriteMessages goroutines can exit cleanly.
 	//  2. Set cr.chatters = nil (avoids stale references).
 	//  3. Safely delete this room from s.chatRooms. Use mutexes.
+	s.roomsMu.Lock()
+	defer s.roomsMu.Unlock()
+
+	for client, _ := range cr.chatters {
+		close(client.Receive)
+	}
+
+	cr.chatters = nil
+
+	s.chatRooms[cr.name] = nil
 }
