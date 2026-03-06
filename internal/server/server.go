@@ -20,7 +20,7 @@ type Server struct {
 	connsMu    sync.Mutex
 	// roomsMu guards chatRooms so acceptLoop/handleConnection can look up
 	// rooms without racing with ChatRoom.terminate().
-	roomsMu sync.Mutex
+	roomsMu sync.RWMutex
 	// roomsWg lets Stop() wait until every ChatRoom.Run goroutine has exited
 	// before it closes logger.Logs (eliminating the data race).
 	roomsWg sync.WaitGroup
@@ -32,43 +32,13 @@ type Server struct {
 	done chan struct{}
 }
 
-// ConnsCountAdd adds `delta` (can be negative), if possible to the Server.connsCount
-// and returns its value. This method is safe to be called by multiple goroutines.
-func (s *Server) ConnsCountAdd(delta int32) (int32, error) {
-	s.connsMu.Lock()
-	count := s.connsCount
-	s.connsMu.Unlock()
-
-	// BONUS
-	// Handle unlimited connections; MaxConnections < 0.
-	if delta > 0 && count >= s.configs.MaxConnections {
-		return count, errors.New("max connections reached. Try again later")
-	}
-
-	if count < 0 {
-		count = 0
-	}
-
-	if delta < 0 && count == 0 {
-		return count, errors.New("cannot reduce connections below 0")
-	}
-
-	s.connsMu.Lock()
-	count += delta
-	s.connsCount = count
-	s.connsMu.Unlock()
-
-	return count, nil
-}
-
 // NewServer creates and returns an initialised Server.
 func NewServer(configs Config) (*Server, error) {
 	if len(configs.Port) < 1 {
 		configs.Port = PortDefault
 	}
 
-	// BONUS
-	// Handle unlimited connections; maxConnections < 0.
+	// BONUS: Handle unlimited connections; maxConnections < 0.
 	if configs.MaxConnections <= 0 {
 		configs.MaxConnections = MaxClientsDefault
 	}
@@ -100,6 +70,32 @@ func NewServer(configs Config) (*Server, error) {
 	}, nil
 }
 
+// ConnsCountAdd adds `delta` (can be negative), if possible to the Server.connsCount
+// and returns its value. This method is safe to be called by multiple goroutines.
+func (s *Server) ConnsCountAdd(delta int32) (int32, error) {
+	s.connsMu.Lock()
+	defer s.connsMu.Unlock() // Make sure mutex is unlocked when function returns.
+	count := s.connsCount
+
+	// BONUS: Handle unlimited connections; MaxConnections < 0.
+	if delta > 0 && count >= s.configs.MaxConnections {
+		return count, errors.New("max connections reached. Try again later")
+	}
+
+	if count < 0 {
+		count = 0
+	}
+
+	if delta < 0 && count == 0 {
+		return count, errors.New("cannot reduce connections below 0")
+	}
+
+	count += delta
+	s.connsCount = count
+
+	return count, nil
+}
+
 // Run starts all background goroutines and then listens for new connections.
 func (s *Server) Run() {
 	log.Println("Server started...")
@@ -113,12 +109,12 @@ func (s *Server) Run() {
 	}()
 
 	// Start all chat room loops
-	s.roomsMu.Lock()
+	s.roomsMu.RLock()
 	for _, room := range s.chatRooms {
 		s.roomsWg.Add(1)
 		go func() { defer s.roomsWg.Done(); room.Run(s) }()
 	}
-	s.roomsMu.Unlock()
+	s.roomsMu.RUnlock()
 
 	for {
 		conn, err := s.Accept()
@@ -183,9 +179,9 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	}
 
-	s.roomsMu.Lock() // Avoid racing with ChatRoom.terminate()
+	s.roomsMu.RLock()
 	generalRoom := s.chatRooms["general"]
-	s.roomsMu.Unlock()
+	s.roomsMu.RUnlock()
 	client, _ := NewClient(conn, name, generalRoom, scanner)
 
 	log.Println("New client connected:", client)
