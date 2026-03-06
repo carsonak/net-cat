@@ -1,35 +1,60 @@
 package server
 
 import (
+	"fmt"
 	"time"
 )
 
-// Message represents a single event in a chat room — either a real user
-// message or a server system notification (join, leave, name change, etc.).
+// Message represents a single message in a chat room. It could be either a
+// real user message or a server system notification.
 type Message struct {
-	message   string    // raw text content
-	timeStamp time.Time // wall-clock time when the message was created
-	roomName  string    // name of the room the message sender belongs to
+	message   string    // the raw text message.
+	timeStamp time.Time // wall-clock time when the message was created.
+	roomName  string    // name of the room the message sender belongs to.
 
-	Sender *Client // nil for system notifications
+	Sender *Client // The sender of the message; nil for System nottifications.
 }
 
-// ChatFormat returns the string delivered to each connected client.
+func NewMessage(text string, sender *Client, roomName string) *Message {
+	return &Message{
+		message:   text,
+		timeStamp: time.Now(),
+		roomName:  roomName,
+		Sender:    sender,
+	}
+}
+
+// ChatFormat returns the message as a string formatted for the chat room.
 //
-// Format for user messages:
-// `[YYYY-MM-DD HH:MM:SS][sender.name]: text`
+// User message format: `[YYYY-MM-DD HH:MM:SS][sender.name]: text`
 //
-// System notifications (sender == nil) have the `sender.name` part replaced
-// with the text "System", for example:
-// `[2006-01-02 15:04:05][System]: Alice has joined our chat...`
+// As system messages don't have a Sender, the sender part is replaced with
+// the string "System."
+// System notifications: `[YYYY-MM-DD HH:MM:SS][System]: text`
 func (m *Message) ChatFormat() string {
-	panic("Not Implemented")
+	return m.stringify(false)
 }
 
-// LogFormat returns the string written to the server log file.
+// LogFormat returns the message as a string formatted for logging.
 //
-// User message format:		`[YYYY-MM-DD HH:MM:SS][name][roomName]: text`
+// User message format:		`[YYYY-MM-DD HH:MM:SS][sender.name][roomName]: text`
 // System notifications:	`[YYYY-MM-DD HH:MM:SS][System][roomName]: text`
 func (m *Message) LogFormat() string {
-	panic("Not Implemented")
+	return m.stringify(true)
+}
+
+// stringify returns message as a string.
+func (m *Message) stringify(asLog bool) string {
+	timeStr := m.timeStamp.Format("2006-01-02 15:04:05")
+	senderName := "System"
+
+	if m.Sender != nil {
+		senderName = m.Sender.Name()
+	}
+
+	if asLog {
+		return fmt.Sprintf("[%s][%s][%s]: %s", timeStr, senderName, m.roomName, m.message)
+	}
+
+	return fmt.Sprintf("[%s][%s]: %s", timeStr, senderName, m.message)
 }
