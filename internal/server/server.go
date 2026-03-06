@@ -106,8 +106,11 @@ func (s *Server) Run() {
 	log.Println("Listening on:", s.Listener.Addr())
 
 	// Start logger loop
-	// s.loggerWg.Add(1)
-	// go func() { defer s.loggerWg.Done(); s.logger.Run() }()
+	s.loggerWg.Add(1)
+	go func() {
+		defer s.loggerWg.Done();
+		_ = s.logger.Run()
+	}()
 
 	// Start all chat room loops
 	s.roomsMu.Lock()

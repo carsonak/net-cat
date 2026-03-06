@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -46,14 +47,21 @@ func NewLogger(filename string) (*Logger, error) {
 
 // Run is a writer goroutine for the Logger.
 // It must be started with `go logger.Run()` after NewLogger returns.
-func (l *Logger) Run() {
+func (l *Logger) Run() error {
 	defer l.Stop()
 
 	//  Range over the Logs channel
 	// 		Println any string that arrives to the buffered writer.
 
+	logMessage := <- l.Logs
+	logBytes := []byte(logMessage)
+	_, err := l.writer.Write(logBytes)
+	if err != nil {
+		return errors.New("logger.Run() failed to write log message to log file")
+	}
 	// When the Logs channel is closed (by Server.Stop), the range loop ends
 	// and the deferred Close() fires.
+	return nil
 }
 
 // Stop flushes any buffered data and closes the backing file.
