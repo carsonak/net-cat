@@ -1,5 +1,7 @@
 package server
 
+import "strings"
+
 // empty is a zero-size sentinel type. It can be used as a value where it
 // doesn't matter what the value is.
 type empty struct{}
@@ -44,6 +46,10 @@ func NewChatRoom(name string, chanBufferSize int32, logger *Logger) *ChatRoom {
 	}
 }
 
+func (cr *ChatRoom) Name() string { return cr.name }
+
+func (cr *ChatRoom) SetName(newName string) { cr.name = strings.TrimSpace(newName) }
+
 // Run handles adding new users to the ChatRoom and broadcasting messages.
 func (cr *ChatRoom) Run(s *Server) {
 	panic("Not Implemented")
@@ -74,7 +80,7 @@ func (cr *ChatRoom) Run(s *Server) {
 
 // dropClient removes a client from the chatters map and closes its Receive
 // channel in one step.
-func (cr *ChatRoom) dropClient(client *Client) {
+func (cr *ChatRoom) dropClient(c *Client) {
 	panic("Not Implemented")
 
 	// Closing Receive is the signal that causes WriteMessages to return.

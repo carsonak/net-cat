@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -11,7 +12,7 @@ import (
 
 // Client represents one connected TCP participant.
 type Client struct {
-	name    string    // Display name chosen by the client during handshake.
+	name    string    // Display name, should not be empty.
 	room    *ChatRoom // The room this client is currently participating in.
 	conn    net.Conn
 	scanner *bufio.Scanner // Buffered message reader to reduce syscallserver.
@@ -57,8 +58,22 @@ func (c *Client) handleCommand(cmd string) {
 }
 
 // NewClient allocates a Client for an already-connected socket.
-func NewClient(conn net.Conn, room *ChatRoom, scanner *bufio.Scanner) *Client {
+func NewClient(conn net.Conn, name string, room *ChatRoom, scanner *bufio.Scanner) (*Client, error) {
+	name = strings.TrimSpace(name)
+	if len(name) < 1 {
+		return nil, errors.New("Name cannot be empty")
+	}
+
+	if room == nil {
+		return nil, errors.New("room cannot be nil")
+	}
+
+	if scanner == nil {
+		return nil, errors.New("scanner cannot be nil")
+	}
+
 	return &Client{
+		name:    name,
 		room:    room,
 		conn:    conn,
 		scanner: scanner,
@@ -66,14 +81,22 @@ func NewClient(conn net.Conn, room *ChatRoom, scanner *bufio.Scanner) *Client {
 		// The channel is buffered so the ChatRoom's event loop is not blocked on a
 		// slow connection.
 		Receive: make(chan string, MaxBufferedMessages),
-	}
+	}, nil
 }
 
 // Name returns the client's name.
 func (c *Client) Name() string { return c.name }
 
 // SetName updates the client's name.
-func (c *Client) SetName(newName string) { c.name = strings.TrimSpace(newName) }
+func (c *Client) SetName(newName string) error {
+	newName = strings.TrimSpace(newName)
+	if len(newName) < 1 {
+		return errors.New("Name cannot be empty")
+	}
+
+	c.name = newName
+	return nil
+}
 
 func (c *Client) String() string { return fmt.Sprintf("[%s->%v]", c.name, c.conn.RemoteAddr) }
 
@@ -95,7 +118,7 @@ func (c *Client) ReadMessages(server *Server) {
 	}
 
 	if err := c.scanner.Err(); err != io.EOF {
-		log.Print("Error reading from connection", c, ":", err)
+		log.Println("Error reading from connection", c, ":", err)
 	}
 }
 
@@ -103,6 +126,8 @@ func (c *Client) ReadMessages(server *Server) {
 // It runs in its own goroutine and owns the connection's write side.
 func (c *Client) WriteMessages() {
 	for message := range c.Receive {
-		fmt.Fprintln(c.conn, message)
+		if _, err := fmt.Fprintln(c.conn, message); err != nil {
+			log.Println("Error writing to connection", c, ":", err)
+		}
 	}
 }
