@@ -57,9 +57,19 @@ func (cr *ChatRoom) dropClient(client *Client) {
 	// https://go.dev/tour/concurrency/4
 }
 
-func (cr *ChatRoom) terminate(s *Server) {
-	panic("Not implemented")
+func (cr *ChatRoom) stop(s *Server) {
+	//  1. Range over cr.chatters and close each chatter's Receive channel so
+	//     their WriteMessages goroutines can exit cleanly.
+	//  2. Set cr.chatters = nil (avoids stale references).
+	//  3. Safely delete this room from s.chatRooms. Use mutexes.
+	s.roomsMu.Lock()
+	defer s.roomsMu.Unlock()
 
-	// Safely kick all chatroom members from the room.
-	// Safely remove this room from the list of rooms in the server.
+	for client, _ := range cr.chatters {
+		close(client.Receive)
+	}
+
+	cr.chatters = nil
+
+	s.chatRooms[cr.name] = nil
 }
