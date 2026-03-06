@@ -109,7 +109,7 @@ func (s *Server) Run() {
 	s.loggerWg.Add(1)
 	go func() {
 		defer s.loggerWg.Done();
-		_ = s.logger.Run()
+		s.logger.Run()
 	}()
 
 	// Start all chat room loops
