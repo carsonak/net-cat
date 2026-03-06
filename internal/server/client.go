@@ -91,6 +91,9 @@ func (c *Client) ReadMessages(server *Server) {
 // WriteMessages is the outbound half of a client's I/O pair.
 // It runs in its own goroutine and owns the connection's write side.
 func (c *Client) WriteMessages() {
+	// BONUS
+	// Implement a non-blocking channel that discards older messages in
+	// the queue if the channel fills up during unstable connection.
 	for message := range c.Receive {
 		if _, err := fmt.Fprintln(c.conn, message); err != nil {
 			log.Println("Error writing to connection", c, ":", err)

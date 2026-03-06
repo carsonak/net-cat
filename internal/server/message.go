@@ -38,7 +38,7 @@ func NewSystemMessage(text string, sender string, roomName string) *Message {
 // User message format: `[YYYY-MM-DD HH:MM:SS][sender.name]: text`
 //
 // As system messages don't have a Sender, the sender part is replaced with
-// the string "System."
+// the string "System".
 // System notifications: `[YYYY-MM-DD HH:MM:SS][System]: text`
 func (m *Message) ChatFormat() string {
 	// [2020-01-20 15:48:41][client.name]:[client.message]
@@ -56,7 +56,8 @@ func (m *Message) LogFormat() string {
 	if m.FromSystem {
 		sender = "System"
 	}
-	var formatedTimeStamp = m.timeStamp.Format("2006-01-02 15:04:05");
-	formattedLog := fmt.Sprintf("[%s]:[%s]:[%s]:[%s]", formatedTimeStamp, sender, m.roomName, m.message)
+
+	var formattedTimeStamp = m.timeStamp.Format("2006-01-02 15:04:05");
+	formattedLog := fmt.Sprintf("[%s]:[%s]:[%s]:[%s]", formattedTimeStamp, sender, m.roomName, m.message)
 	return formattedLog
 }

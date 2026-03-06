@@ -13,6 +13,8 @@ import (
 	"net-cat/internal/server"
 )
 
+// THESE TESTS ARE FOR THE ORIGINAL PROJECT REQUIREMENTS AND SHOULD NOT BE CHANGED.
+
 // ─────────────────────────────────────────────
 // Test helpers
 // ─────────────────────────────────────────────
@@ -161,6 +163,7 @@ func TestDefaultPort(t *testing.T) {
 }
 
 func TestCustomPort(t *testing.T) {
+	t.Parallel()
 	s := startTestServer(t, server.Config{})
 	addr := listenAddr(s)
 
@@ -230,6 +233,7 @@ func TestParseArgs(t *testing.T) {
 // ─────────────────────────────────────────────
 
 func TestConnectionSendsLogoAndPrompt(t *testing.T) {
+	t.Parallel()
 	s := startTestServer(t, server.Config{})
 	conn, r := dialClient(t, listenAddr(s))
 
@@ -243,9 +247,69 @@ func TestConnectionSendsLogoAndPrompt(t *testing.T) {
 	}
 }
 
+// TestEmptyNameRejection verifies that a client submitting only empty or
+// whitespace-only names exhausts the server's retry allowance, causing the
+// server to close the connection without ever admitting the client to the chat
+// room or broadcasting a join notification to others.
+func TestEmptyNameRejection(t *testing.T) {
+	t.Parallel()
+	s := startTestServer(t, server.Config{})
+
+	// Alice joins first and will watch for any spurious join notifications.
+	connA, rA := dialClient(t, listenAddr(s))
+	joinChat(t, connA, rA, "Alice")
+
+	// Client B attempts to join using only empty or whitespace-only names.
+	connB, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
+	if err != nil {
+		t.Fatalf("dial B: %v", err)
+	}
+	defer connB.Close()
+	rB := bufio.NewReader(connB)
+
+	// Wait for the welcome message and name prompt.
+	_ = readUntilConn(t, connB, rB, server.NamePrompt, testTimeout)
+
+	// Exhaust all server retries with empty/whitespace-only submissions.
+	// The server allows 3 attempts before closing the connection.
+	for _, badName := range []string{"", "   ", "\t"} {
+		sendLine(t, connB, badName)
+		time.Sleep(30 * time.Millisecond)
+	}
+
+	// The server must signal rejection and close the connection.
+	// "Retries exceeded" is the expected implementation message; an EOF or
+	// connection-reset read error also constitutes valid rejection.
+	got := readUntilConn(t, connB, rB, "exceeded", testTimeout)
+	if !strings.Contains(got, "exceeded") {
+		// Confirm the server at least closed the connection.
+		_ = connB.SetDeadline(time.Now().Add(300 * time.Millisecond))
+		buf := make([]byte, 1)
+		_, readErr := connB.Read(buf)
+		_ = connB.SetDeadline(time.Time{})
+		if readErr == nil {
+			t.Errorf("server did not reject empty-name client after retries; response: %q", got)
+		}
+	}
+
+	// Give the server time to process the client closure.
+	time.Sleep(100 * time.Millisecond)
+
+	// Alice must NOT have received a join notification for the rejected client.
+	_ = connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	notifBuf := make([]byte, 512)
+	n, _ := connA.Read(notifBuf)
+	_ = connA.SetDeadline(time.Time{})
+	if n > 0 && strings.Contains(string(notifBuf[:n]), "joined") {
+		t.Errorf("Alice received spurious join notification for rejected client; got: %q",
+			string(notifBuf[:n]))
+	}
+}
+
 // TestConcurrentClients connects many clients at once.
 // Run with -race to detect data races.
 func TestConcurrentClients(t *testing.T) {
+	t.Parallel()
 	const numClients = 5
 	s := startTestServer(t, server.Config{MaxConnections: numClients})
 
@@ -281,6 +345,7 @@ func TestConcurrentClients(t *testing.T) {
 var messageRE = regexp.MustCompile(`^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]\[.+\]:`)
 
 func TestMessageFormat(t *testing.T) {
+	t.Parallel()
 	s := startTestServer(t, server.Config{})
 
 	// Alice connects
@@ -312,6 +377,7 @@ func TestMessageFormat(t *testing.T) {
 }
 
 func TestBroadcastToOthersOnly(t *testing.T) {
+	t.Parallel()
 	s := startTestServer(t, server.Config{})
 
 	connA, rA := dialClient(t, listenAddr(s))
@@ -353,6 +419,7 @@ func TestBroadcastToOthersOnly(t *testing.T) {
 }
 
 func TestEmptyMessageNotBroadcast(t *testing.T) {
+	t.Parallel()
 	s := startTestServer(t, server.Config{})
 
 	connA, rA := dialClient(t, listenAddr(s))
@@ -361,25 +428,40 @@ func TestEmptyMessageNotBroadcast(t *testing.T) {
 	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Bob")
 
-	// drain join notification
+	// drain join notification at Alice's side before the empty-message probes
 	readUntilConn(t, connA, rA, "joined", testTimeout)
 
-	emptyCases := []string{"", "   ", "\t", "\n", "  \t  "}
-	for _, empty := range emptyCases {
+	// Send empty/whitespace payloads as raw byte writes so the exact bytes that
+	// reach the server are unambiguous (no extra \n from fmt.Fprintln).
+	rawPayloads := [][]byte{
+		[]byte("\n"),       // bare newline — empty line
+		[]byte("   \n"),    // spaces only
+		[]byte("\t\n"),     // tab only
+		[]byte("  \t  \n"), // mixed whitespace
+	}
+	for _, payload := range rawPayloads {
+		if _, err := connB.Write(payload); err != nil {
+			t.Fatalf("Write(%q): %v", payload, err)
+		}
+	}
+	// Also exercise the sendLine path (which appends its own \n).
+	for _, empty := range []string{"", "   ", "\t", "  \t  "} {
 		sendLine(t, connB, empty)
 	}
 
-	// Give the server a moment to process
-	time.Sleep(150 * time.Millisecond)
+	// Give the server time to process every write.
+	time.Sleep(200 * time.Millisecond)
 
-	// Alice's side should be quiet (no broadcast)
+	// Alice's TCP socket must have received absolutely nothing from any of the
+	// empty/whitespace messages — the spec says "Do not broadcast EMPTY messages".
 	_ = connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
 	buf := make([]byte, 512)
 	n, _ := connA.Read(buf)
 	_ = connA.SetDeadline(time.Time{})
 	if n > 0 {
-		t.Errorf("Alice received data from empty messages; got %q", string(buf[:n]))
+		t.Errorf("Alice received data from empty/whitespace-only messages; got %q", string(buf[:n]))
 	}
+	_ = rB // used in joinChat above
 }
 
 // ─────────────────────────────────────────────
@@ -387,6 +469,7 @@ func TestEmptyMessageNotBroadcast(t *testing.T) {
 // ─────────────────────────────────────────────
 
 func TestChatHistoryDeliveredToNewClient(t *testing.T) {
+	t.Parallel()
 	s := startTestServer(t, server.Config{})
 
 	connA, rA := dialClient(t, listenAddr(s))
@@ -406,8 +489,8 @@ func TestChatHistoryDeliveredToNewClient(t *testing.T) {
 	// Carol joins later and should receive the history
 	connC, rC := dialClient(t, listenAddr(s))
 	carolGreeting := joinChat(t, connC, rC, "Carol")
-	// History might be sent right after the name is accepted;
-	// read more data before asserting.
+	// History is delivered right after the name is accepted; read until the
+	// last known message is visible.
 	extra := readUntilConn(t, connC, rC, "second message", testTimeout)
 	all := carolGreeting + extra
 
@@ -417,9 +500,31 @@ func TestChatHistoryDeliveredToNewClient(t *testing.T) {
 	if !strings.Contains(all, "second message") {
 		t.Errorf("Carol did not receive 'second message' history; got:\n%s", all)
 	}
+
+	// Every history line that contains a user message must be in the required
+	// [YYYY-MM-DD HH:MM:SS][name]: format (spec: messages identified by time and name).
+	for _, line := range strings.Split(strings.TrimSpace(extra), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.Contains(line, "first message") || strings.Contains(line, "second message") {
+			if !messageRE.MatchString(line) {
+				t.Errorf("history line does not match [YYYY-MM-DD HH:MM:SS][name]: format;\n got: %q", line)
+			}
+		}
+	}
+
+	// System messages (join/leave notifications) must NOT appear in history —
+	// only user-authored messages are stored (spec: "all previous messages sent").
+	if strings.Contains(extra, "has joined our chat") || strings.Contains(extra, "has left our chat") {
+		t.Errorf("Carol received system notifications in history; only user messages should be replayed;\n got:\n%s", extra)
+	}
+	_ = rB // used in joinChat above
 }
 
 func TestJoinNotification(t *testing.T) {
+	t.Parallel()
 	s := startTestServer(t, server.Config{})
 
 	connA, rA := dialClient(t, listenAddr(s))
@@ -429,15 +534,21 @@ func TestJoinNotification(t *testing.T) {
 	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Bob")
 
-	// Alice must receive a notification mentioning Bob's name.
-	got := readUntilConn(t, connA, rA, "Bob", testTimeout)
+	// Alice must receive a notification containing Bob's name AND the exact
+	// phrase "has joined our chat" — matching the project specification.
+	got := readUntilConn(t, connA, rA, "joined", testTimeout)
 	if !strings.Contains(got, "Bob") {
-		t.Errorf("Alice did not receive join notification for Bob; got: %q", got)
+		t.Errorf("Join notification does not mention Bob; got: %q", got)
 	}
-	_ = rB // suppress unused warning
+	if !strings.Contains(got, "has joined our chat") {
+		t.Errorf("Join notification missing expected phrase %q; got: %q",
+			"has joined our chat", got)
+	}
+	_ = rB // used in joinChat above
 }
 
 func TestLeaveNotification(t *testing.T) {
+	t.Parallel()
 	s := startTestServer(t, server.Config{})
 
 	connA, rA := dialClient(t, listenAddr(s))
@@ -445,20 +556,27 @@ func TestLeaveNotification(t *testing.T) {
 
 	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Bob")
-	// drain join notification
-	readUntilConn(t, connA, rA, "Bob", testTimeout)
+	// drain join notification before testing departure
+	readUntilConn(t, connA, rA, "joined", testTimeout)
 
 	// Bob disconnects
 	connB.Close()
 
-	// Alice should receive a departure notification
+	// Alice must receive a departure notification containing Bob's name AND
+	// the exact phrase "has left our chat" — matching the project specification.
 	got := readUntilConn(t, connA, rA, "left", testTimeout)
-	if !strings.Contains(strings.ToLower(got), "left") && !strings.Contains(got, "disconnected") {
-		t.Errorf("Alice did not receive leave notification; got: %q", got)
+	if !strings.Contains(got, "Bob") {
+		t.Errorf("Leave notification does not mention Bob; got: %q", got)
 	}
+	if !strings.Contains(got, "has left our chat") {
+		t.Errorf("Leave notification missing expected phrase %q; got: %q",
+			"has left our chat", got)
+	}
+	_ = rB // used in joinChat above
 }
 
 func TestRemainingClientsUnaffectedAfterDisconnect(t *testing.T) {
+	t.Parallel()
 	s := startTestServer(t, server.Config{})
 
 	connA, rA := dialClient(t, listenAddr(s))
@@ -502,6 +620,7 @@ func TestRemainingClientsUnaffectedAfterDisconnect(t *testing.T) {
 // ─────────────────────────────────────────────
 
 func TestDefaultConnectionLimit(t *testing.T) {
+	t.Parallel()
 	const defaultMax = 10
 	s := startTestServer(t, server.Config{}) // default limit applies
 
@@ -554,6 +673,7 @@ func TestDefaultConnectionLimit(t *testing.T) {
 // TestServerGracefulOnSuddenDisconnect verifies the server does not panic or
 // crash when a client drops the connection without warning.
 func TestServerGracefulOnSuddenDisconnect(t *testing.T) {
+	t.Parallel()
 	s := startTestServer(t, server.Config{})
 
 	connA, rA := dialClient(t, listenAddr(s))
