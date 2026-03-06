@@ -77,7 +77,7 @@ func (cr *ChatRoom) Run(s *Server) {
 			}
 
 			// broadcast client has joined
-			joinMsg := fmt.Sprintf("%s has joined the chat", newClient.Name())
+			joinMsg := fmt.Sprintf("%s has joined our chat", newClient.Name())
 			cr.Broadcast <- NewSystemMessage(joinMsg, newClient.Name(), cr.name)
 		case toRemove := <-cr.Unregister:
 			if _, exists := cr.chatters[toRemove]; !exists {
@@ -117,7 +117,7 @@ func (cr *ChatRoom) dropClient(toDrop *Client) {
 	// Closing Receive is the signal that causes WriteMessages to return.
 	// https://go.dev/tour/concurrency/4
 	close(toDrop.Receive)
-	leaveMsg := fmt.Sprintf("%s has left the chat", toDrop.name)
+	leaveMsg := fmt.Sprintf("%s has left our chat", toDrop.name)
 	cr.Broadcast <- NewSystemMessage(leaveMsg, toDrop.Name(), cr.name)
 }
 
