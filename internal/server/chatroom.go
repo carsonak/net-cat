@@ -126,8 +126,6 @@ func (cr *ChatRoom) dropClient(toDrop *Client) {
 // stop runs after the event loop exits and ensures no goroutines are
 // left blocked on a Receive channel.
 func (cr *ChatRoom) stop(s *Server) {
-	panic("Not Implemented")
-
 	//  1. Range over cr.chatters and close each chatter's Receive channel so
 	//     their WriteMessages goroutines can exit cleanly.
 	//  2. Set cr.chatters = nil (avoids stale references).
