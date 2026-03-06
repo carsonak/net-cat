@@ -68,6 +68,8 @@ func (cr *ChatRoom) Run(s *Server) {
 
 	for {
 		select {
+		case <- cr.done:
+			return // Room should close immediately, break the loop.
 		case newClient := <-cr.Register:
 			// add client to the list of chatters
 			cr.chatters[newClient] = empty{}
