@@ -2,97 +2,132 @@ package server
 
 import (
 	"bufio"
+	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net"
 	"strings"
 )
 
+// Client represents one connected TCP participant.
 type Client struct {
-	name   string    // name of the client.
-	room   *ChatRoom // the room the client is participating in.
-	conn   net.Conn
-	Reader *bufio.Reader
-	Writer *bufio.Writer
+	name    string    // Display name, should not be empty.
+	room    *ChatRoom // The room this client is currently participating in.
+	conn    net.Conn
+	scanner *bufio.Scanner // Buffered message reader to reduce syscallserver.
 
-	Receive chan string // messages from the ChatRoom are received here.
+	// Receive is written to by the ChatRoom and drained by WriteMessageserver.
+	// As ChatRoom is the sole sender on this channel, it should be the one to
+	// close the channel.  https://go.dev/tour/concurrency/4
+	Receive chan string
 }
 
-func NewClient(conn net.Conn, room *ChatRoom, reader *bufio.Reader, writer *bufio.Writer) *Client {
+// NewClient allocates a Client for an already-connected socket.
+func NewClient(conn net.Conn, name string, room *ChatRoom, scanner *bufio.Scanner) (*Client, error) {
+	name = strings.TrimSpace(name)
+	if len(name) < 1 {
+		return nil, errors.New("Name cannot be empty")
+	}
+
+	if room == nil {
+		return nil, errors.New("room cannot be nil")
+	}
+
+	if scanner == nil {
+		return nil, errors.New("scanner cannot be nil")
+	}
+
 	return &Client{
-		room:   room,
-		conn:   conn,
-		Writer: writer,
-		Reader: reader,
+		name:    name,
+		room:    room,
+		conn:    conn,
+		scanner: scanner,
 
+		// The channel is buffered so the ChatRoom's event loop is not blocked on a
+		// slow connection.
 		Receive: make(chan string, MaxBufferedMessages),
+	}, nil
+}
+
+// Name returns the client's name.
+func (c *Client) Name() string { return c.name }
+
+// SetName updates the client's name.
+func (c *Client) SetName(newName string) error {
+	newName = strings.TrimSpace(newName)
+	if len(newName) < 1 {
+		return errors.New("Name cannot be empty")
+	}
+
+	c.name = newName
+	return nil
+}
+
+func (c *Client) String() string { return fmt.Sprintf("[%s->%v]", c.name, c.conn.RemoteAddr()) }
+
+// ReadMessages is the inbound half of a client's I/O pair.
+// It runs in its own goroutine and owns the connection's read side.
+func (c *Client) ReadMessages(server *Server) {
+	defer c.drop(server)
+
+	for c.scanner.Scan() {
+		text := strings.TrimSpace(c.scanner.Text())
+		if len(text) < 1 {
+			continue
+		}
+
+		// BONUS
+		// Handle chat commands
+
+		c.room.Broadcast <- NewMessage(text, c.Name(), c.room.Name())
+	}
+
+	if err := c.scanner.Err(); err != nil && err != io.EOF {
+		log.Println("Error reading from connection", c, ":", err)
 	}
 }
 
-// ReadMessages reads messages from the client connection and forwards them to
-// the ChatRoom broadcast channel.
-// This method should be run as a goroutine.
-func (c *Client) ReadMessages(s *Server) {
-	defer c.drop(s)
-
-	for {
-		msg, err := c.Reader.ReadString('\n')
-		if err != nil {
-			// stop on any read error (including EOF)
-			return
-		}
-
-		// strip trailing newline(s)
-		msg = strings.TrimRight(msg, "\r\n")
-
-		// forward to chat room broadcast if room is available
-		if c.room != nil {
-			c.room.Broadcast <- Message{sender: c, message: msg}
+// WriteMessages is the outbound half of a client's I/O pair.
+// It runs in its own goroutine and owns the connection's write side.
+func (c *Client) WriteMessages() {
+	for message := range c.Receive {
+		if _, err := fmt.Fprintln(c.conn, message); err != nil {
+			log.Println("Error writing to connection", c, ":", err)
 		}
 	}
 }
 
-// WriteMessages reads messages from the client's receive channel and forwards
-// them to the client's connection.
-// This method should be run as a goroutine.
-func (c *Client) WriteMessages(s *Server) {
-	defer c.drop(s)
+// drop is called by ReadMessages when the it returns.
+// It performs a three-step tear-down in the correct order.
+func (c *Client) drop(server *Server) {
+	// Chat room should close the Receive channel.
+	// https://go.dev/tour/concurrency/4
+	c.room.Unregister <- c
 
-	for {
-		msg, ok := <-c.Receive
-		if !ok {
-			// receive channel closed; stop the writer goroutine
-			return
-		}
-
-		_, err := c.Writer.WriteString(msg + "\n")
-		if err != nil {
-			log.Println("Failed to write to client connection:", err)
-			return
-		}
-
-		if err := c.Writer.Flush(); err != nil {
-			log.Println("Failed to write to client connection:", err)
-			return
-		}
+	if err := c.conn.Close(); err != nil {
+		log.Printf("Error while closing connection %v: %v\n", c, err)
+	} else {
+		log.Println("Client has disconnected:", c)
 	}
+
+	server.connsMu.Lock()
+	server.connsCount--
+	server.connsMu.Unlock()
 }
 
-// drop unregisters client from the chat room and closes the connection.
-func (c *Client) drop(s *Server) {
-	// mark s as used to avoid unused parameter if not needed elsewhere
-	_ = s
+// BONUS
 
-	// best-effort: close the client's receive channel (chat room may also close it);
-	// recover from panic in case it's already closed.
-	func() {
-		defer func() { _ = recover() }()
-		close(c.Receive)
-	}()
-
-	// close the underlying connection if present
-	if c.conn != nil {
-		(c.conn).Close()
-	}
+// handleCommand interprets an in-chat command (the CommandPrefix rune has
+// already been stripped by ReadMessages).
+//
+// Commands:
+// "name <newname>", lets a client change their display name at runtime.
+// "join <roomName>", lets a client switch to a different room on the server.
+// "chatters", lists all the chatters in the current ChatRoom.
+// "rooms", lists all the ChatRooms available in the server.
+//
+//	Unknown commands should be broadcasted as normal messages to the ChatRoom.
+func (c *Client) handleCommand(cmd string) {
+	panic("Not Implemented")
 }
-
-// safely reduce the connection count of the server.
