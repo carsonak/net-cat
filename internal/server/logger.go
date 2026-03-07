@@ -46,27 +46,19 @@ func NewLogger(filename string) (*Logger, error) {
 }
 
 // Run is a writer goroutine for the Logger.
-// It must be started with `go logger.Run()` after NewLogger returns.
 func (l *Logger) Run() {
 	defer l.Stop()
 
-	//  Range over the Logs channel
-	// 		Println any string that arrives to the buffered writer.
-
 	for logMessage := range l.Logs {
-		logBytes := []byte(logMessage)
-		_, err := l.writer.Write(logBytes)
-		if err != nil {
+		if _, err := fmt.Fprintln(l.writer, logMessage); err != nil {
 			log.Println("logger.Run() failed: ", err)
 		}
 	}
-	// When the Logs channel is closed (by Server.Stop), the range loop ends
-	// and the deferred Close() fires.
 }
 
 // Stop flushes any buffered data and closes the backing file.
-// It is called by Run via defer — do NOT call it directly while Run is still
-// alive or you risk a double-close.
+// This method should not be called directly while Run is still alive or
+// a double-close might occur.
 func (l *Logger) Stop() {
 	// The Logs channel should be closed by the sender (i.e, the chat room).
 	// https://go.dev/tour/concurrency/4

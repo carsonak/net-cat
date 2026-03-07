@@ -15,9 +15,9 @@ type Client struct {
 	name    string    // Display name, should not be empty.
 	room    *ChatRoom // The room this client is currently participating in.
 	conn    net.Conn
-	scanner *bufio.Scanner // Buffered message reader to reduce syscallserver.
+	scanner *bufio.Scanner // Buffered message reader to reduce syscalls.
 
-	// Receive is written to by the ChatRoom and drained by WriteMessageserver.
+	// Receive is written to by the ChatRoom and drained by WriteMessages.
 	// As ChatRoom is the sole sender on this channel, it should be the one to
 	// close the channel.  https://go.dev/tour/concurrency/4
 	Receive chan string
@@ -50,10 +50,10 @@ func NewClient(conn net.Conn, name string, room *ChatRoom, scanner *bufio.Scanne
 	}, nil
 }
 
-// Name returns the client's name.
+// Name returns the Client's name.
 func (c *Client) Name() string { return c.name }
 
-// SetName updates the client's name.
+// SetName updates the Client's name.
 func (c *Client) SetName(newName string) error {
 	newName = strings.TrimSpace(newName)
 	if len(newName) < 1 {
@@ -64,9 +64,10 @@ func (c *Client) SetName(newName string) error {
 	return nil
 }
 
+// String implements the Stringer interface for Client.
 func (c *Client) String() string { return fmt.Sprintf("[%s->%v]", c.name, c.conn.RemoteAddr()) }
 
-// ReadMessages is the inbound half of a client's I/O pair.
+// ReadMessages is the inbound half of a Client's I/O pair.
 // It runs in its own goroutine and owns the connection's read side.
 func (c *Client) ReadMessages(server *Server) {
 	defer c.drop(server)
@@ -77,9 +78,7 @@ func (c *Client) ReadMessages(server *Server) {
 			continue
 		}
 
-		// BONUS
-		// Handle chat commands
-
+		// BONUS: Handle chat commands.
 		c.room.Broadcast <- NewMessage(text, c.Name(), c.room.Name())
 	}
 
@@ -91,8 +90,7 @@ func (c *Client) ReadMessages(server *Server) {
 // WriteMessages is the outbound half of a client's I/O pair.
 // It runs in its own goroutine and owns the connection's write side.
 func (c *Client) WriteMessages() {
-	// BONUS
-	// Implement a non-blocking channel that discards older messages in
+	// BONUS: Implement a non-blocking channel that discards older messages in
 	// the queue if the channel fills up during unstable connection.
 	for message := range c.Receive {
 		if _, err := fmt.Fprintln(c.conn, message); err != nil {

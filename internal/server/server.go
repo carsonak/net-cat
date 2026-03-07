@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"strings"
 	"sync"
 )
@@ -13,26 +14,28 @@ import (
 // Server contains all the context needed for a TCP-Chat program.
 type Server struct {
 	net.Listener
-	configs    Config
-	logger     *Logger
-	chatRooms  map[string]*ChatRoom // chatRooms tracks active chatRooms in the server.
-	connsCount int32                // connsCount tracks active connections.
-	connsMu    sync.Mutex
-	// roomsMu guards chatRooms so acceptLoop/handleConnection can look up
-	// rooms without racing with ChatRoom.terminate().
+	configs Config
+	// chatRooms tracks active chatRooms in the server.
+	chatRooms map[string]*ChatRoom
+	// roomsMu guards chatRooms so multiple goroutines can look up without
+	// race conditions.
 	roomsMu sync.RWMutex
-	// roomsWg lets Stop() wait until every ChatRoom.Run goroutine has exited
-	// before it closes logger.Logs (eliminating the data race).
+	// roomsWg blocks Stop() until every ChatRoom.Run() goroutine returns
+	// before closing the logger.Logs channel.
 	roomsWg sync.WaitGroup
-	// loggerWg tracks the single logger goroutine so Stop() can wait for it to
-	// flush everything before returning.
+	// logger is the global chat logger.
+	logger *Logger
+	// loggerWg blocks Stop() until Logger.Run() goroutine returns.
 	loggerWg sync.WaitGroup
-	// done is closed by Stop() to broadcast the shutdown signal to acceptLoop,
-	// Run(), and (via the rooms) every ChatRoom.Run goroutine.
+	// connsCount tracks active connections in the server.
+	connsCount int32
+	// connsMu controls access to `connsCount` by multiple goroutines.
+	connsMu sync.Mutex
+	// done is used to broadcast the shutdown signal to the whole server.
 	done chan struct{}
 }
 
-// NewServer creates and returns an initialised Server.
+// NewServer returns an initialised Server.
 func NewServer(configs Config) (*Server, error) {
 	if len(configs.Port) < 1 {
 		configs.Port = PortDefault
@@ -70,11 +73,12 @@ func NewServer(configs Config) (*Server, error) {
 	}, nil
 }
 
-// ConnsCountAdd adds `delta` (can be negative), if possible to the Server.connsCount
-// and returns its value. This method is safe to be called by multiple goroutines.
+// ConnsCountAdd adds `delta` (can be negative), if possible, to Server.connsCount
+// and returns its value.
+// This method is safe to be called by multiple goroutines.
 func (s *Server) ConnsCountAdd(delta int32) (int32, error) {
 	s.connsMu.Lock()
-	defer s.connsMu.Unlock() // Make sure mutex is unlocked when function returns.
+	defer s.connsMu.Unlock() // Ensure mutex is unlocked when function returns.
 	count := s.connsCount
 
 	// BONUS: Handle unlimited connections; MaxConnections < 0.
@@ -92,19 +96,18 @@ func (s *Server) ConnsCountAdd(delta int32) (int32, error) {
 
 	count += delta
 	s.connsCount = count
-
 	return count, nil
 }
 
 // Run starts all background goroutines and then listens for new connections.
 func (s *Server) Run() {
-	log.Println("Server started...")
-	log.Println("Listening on:", s.Listener.Addr())
+	_, port, _ := net.SplitHostPort(s.Listener.Addr().String())
+	fmt.Fprintf(os.Stderr, "Listening on the port :%v\n", port)
 
 	// Start logger loop
 	s.loggerWg.Add(1)
 	go func() {
-		defer s.loggerWg.Done();
+		defer s.loggerWg.Done()
 		s.logger.Run()
 	}()
 
@@ -138,20 +141,78 @@ func (s *Server) Run() {
 	}
 }
 
-// handleConnection performs the per-client handshake in a goroutine and wires
-// up the client's I/O pumps.
+// Stop shuts the server down cleanly in a guaranteed order so no goroutine
+// reads from or writes to a channel after the channel has been closed.
+func (s *Server) Stop() {
+	select {
+	case <-s.done: // Check if the server is already stopped.
+		return // A closed channel returns immediately.
+	default:
+		close(s.done)
+	}
+
+	s.Listener.Close()
+	s.roomsMu.RLock()
+	for _, room := range s.chatRooms {
+		select {
+		case <-room.done:
+			// room has already been terminated.
+		default:
+			close(room.done) // signal room to terminate.
+		}
+	}
+	s.roomsMu.RUnlock()
+
+	// Wait for all chat rooms before closing the logger channel.
+	s.roomsWg.Wait()
+	s.roomsMu.Lock()
+	s.chatRooms = nil
+	s.roomsMu.Unlock()
+	close(s.logger.Logs)
+	// Wait for logger to flush its buffer.
+	s.loggerWg.Wait()
+	log.Println("Server shutdown. Bye!")
+}
+
+// handleConnection is a goroutine that performs a handshake with a Client
+// and starts up the Client's I/O pumps.
 func (s *Server) handleConnection(conn net.Conn) {
-	_, writeErr := fmt.Fprintf(conn, "%s\n%s", WelcomeMessage, NamePrompt)
-	if writeErr != nil {
-		log.Println("Error writing to connection [", conn.RemoteAddr(), "]:", writeErr)
+	scanner := bufio.NewScanner(conn)
+	name := s.welcomeChatter(conn, scanner)
+	if len(name) < 1 {
 		conn.Close()
 		s.ConnsCountAdd(-1)
 		return
 	}
 
-	scanner := bufio.NewScanner(conn)
+	s.roomsMu.RLock()
+	generalRoom := s.chatRooms["general"]
+	s.roomsMu.RUnlock()
+	client, _ := NewClient(conn, name, generalRoom, scanner)
+
+	log.Println("New client connected:", client)
+	// Start the write pump BEFORE registering so that when the ChatRoom sends
+	// history entries to the client.Receive channel, there is already a
+	// goroutine draining it.
+	// Without this ordering the Register send could deadlock if Receive fills up.
+	go client.WriteMessages()
+
+	generalRoom.Register <- client
+	// ReadMessages blocks here until the client disconnects.
+	client.ReadMessages(s)
+}
+
+// welcomeChatter prints the welcome message and retrieves the Client name.
+// Errors are logged to the appropriate channels and `name` will be
+// an empty string.
+func (s *Server) welcomeChatter(conn net.Conn, scanner *bufio.Scanner) (name string) {
+	_, writeErr := fmt.Fprintf(conn, "%s\n%s", WelcomeMessage, NamePrompt)
+	if writeErr != nil {
+		log.Println("Error writing to connection [", conn.RemoteAddr(), "]:", writeErr)
+		return ""
+	}
+
 	retries := 3
-	var name string
 
 	for i := 0; len(name) < 1 && writeErr == nil && i < retries && scanner.Scan(); i++ {
 		name = strings.TrimSpace(scanner.Text())
@@ -173,57 +234,8 @@ func (s *Server) handleConnection(conn net.Conn) {
 			fmt.Fprintln(conn, "Retries exceeded, closing connection.")
 		}
 
-		conn.Close()
-		s.ConnsCountAdd(-1)
-		return
-
+		return ""
 	}
 
-	s.roomsMu.RLock()
-	generalRoom := s.chatRooms["general"]
-	s.roomsMu.RUnlock()
-	client, _ := NewClient(conn, name, generalRoom, scanner)
-
-	log.Println("New client connected:", client)
-	// Start the write pump BEFORE registering so that when the ChatRoom
-	// sends history entries to client.Receive, there is already
-	// a goroutine draining it.
-	// Without this ordering the Register send could deadlock if Receive fills up.
-	go client.WriteMessages()
-
-	generalRoom.Register <- client
-	// ReadMessages blocks here until the client disconnects.
-	client.ReadMessages(s)
-}
-
-// Stop shuts the server down cleanly in a guaranteed order so no goroutine
-// reads from or writes to a channel after the channel has been closed.
-func (s *Server) Stop() {
-	select {
-	case <-s.done: // Check if the server is already stopped.
-		return // A closed channel returns immediately.
-	default:
-		close(s.done)
-	}
-
-	s.Listener.Close()
-	s.roomsMu.Lock()
-	for _, room := range s.chatRooms {
-		select {
-		case <-room.done:
-			// room has already been terminated.
-		default:
-			close(room.done) // signal room to terminate.
-		}
-	}
-
-	clear(s.chatRooms)
-	s.roomsMu.Unlock()
-
-	// Wait for all chat rooms before closing the logger channel.
-	s.roomsWg.Wait()
-	close(s.logger.Logs)
-	// Wait for logger to flush its buffer.
-	s.loggerWg.Wait()
-	log.Println("Server shutdown. Bye!")
+	return name
 }

@@ -27,8 +27,8 @@ type ChatRoom struct {
 	done chan empty
 
 	Register   chan *Client  // Server sends a new *Client here.
-	Unregister chan *Client  // Client.drop() sends itself here before closing.
-	Broadcast  chan *Message // Client sends outgoing messages here.
+	Unregister chan *Client  // Clients to be dropped are sent here first.
+	Broadcast  chan *Message // Clients send their outgoing messages here.
 }
 
 // NewChatRoom allocates a ChatRoom with all channels initialised.
@@ -58,22 +58,22 @@ func NewChatRoom(name string, chanBufferSize int32, logger *Logger) (*ChatRoom, 
 	}, nil
 }
 
+// Name returns the name of the ChatRoom.
 func (cr *ChatRoom) Name() string { return cr.name }
 
+// SetName updates the ChatRoom's name.
 func (cr *ChatRoom) SetName(newName string) { cr.name = strings.TrimSpace(newName) }
 
-// Run listens to the register, unregister and broadcast channels continously
+// Run listens to the register, unregister and broadcast channels continuously.
 func (cr *ChatRoom) Run(s *Server) {
 	defer cr.stop(s)
 
 	for {
 		select {
-		case <- cr.done:
-			return // Room should close immediately, break the loop.
+		case <-cr.done:
+			return // Room should close immediately, exit the loop.
 		case newClient := <-cr.Register:
-			// add client to the list of chatters
 			cr.chatters[newClient] = empty{}
-			// send history to the clients receive channel
 			for _, msg := range cr.history {
 				newClient.Receive <- msg
 			}
@@ -95,10 +95,8 @@ func (cr *ChatRoom) Run(s *Server) {
 
 			chatMessage := newMessage.ChatFormat()
 
-			if !newMessage.FromSystem {
-				// append message to history
+			if !newMessage.IsNotification {
 				cr.history = append(cr.history, chatMessage)
-				// send message to logs channel
 				cr.logger.Logs <- newMessage.LogFormat()
 			}
 
@@ -126,18 +124,12 @@ func (cr *ChatRoom) dropClient(toDrop *Client) {
 // stop runs after the event loop exits and ensures no goroutines are
 // left blocked on a Receive channel.
 func (cr *ChatRoom) stop(s *Server) {
-	//  1. Range over cr.chatters and close each chatter's Receive channel so
-	//     their WriteMessages goroutines can exit cleanly.
-	//  2. Set cr.chatters = nil (avoids stale references).
-	//  3. Safely delete this room from s.chatRooms. Use mutexes.
-	s.roomsMu.Lock()
-	defer s.roomsMu.Unlock()
-
 	for client, _ := range cr.chatters {
 		close(client.Receive)
 	}
 
 	cr.chatters = nil
-
-	s.chatRooms[cr.name] = nil
+	s.roomsMu.Lock()
+	delete(s.chatRooms, cr.name)
+	s.roomsMu.Unlock()
 }

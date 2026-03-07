@@ -8,7 +8,7 @@ import (
 	"net-cat/internal/server"
 )
 
-// ParseArgs process all command line options and arguments into a Config struct.
+// ParseArgs processes all command line options and arguments into a Config struct.
 func ParseArgs(args []string) (server.Config, error) {
 	if len(args) > 1 {
 		return server.Config{}, errors.New("[USAGE]: ./TCPChat $port")
@@ -35,5 +35,5 @@ func main() {
 	}
 	defer s.Stop()
 
-	s.Run() // Blocks until Stop() is called externally.
+	s.Run() // Blocks until Server.Stop() is called externally.
 }
