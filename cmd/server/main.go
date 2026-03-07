@@ -1,33 +1,36 @@
 package main
 
 import (
-	"errors"
+	"flag"
 	"log"
-	"os"
 
 	"net-cat/internal/server"
 )
 
-// ParseArgs process all command line options and arguments into a Config struct.
-func ParseArgs(args []string) (server.Config, error) {
-	if len(args) > 1 {
-		return server.Config{}, errors.New("[USAGE]: ./TCPChat $port")
+func GetServerConfig(port string, logfile string) server.Config {
+	configurations := server.Config{}
+	if len(port) != 0 {
+		configurations.Port = port
+	} else {
+		configurations.Port = server.PortDefault
+	}
+	if len(logfile) != 0 {
+		configurations.LogFile = logfile
+	} else {
+		configurations.LogFile = server.LogfileDefault
 	}
 
-	configs := server.Config{Port: server.PortDefault}
-
-	if len(args) == 1 {
-		configs.Port = args[0]
-	}
-
-	return configs, nil
+	return configurations
 }
 
 func main() {
-	configs, err := ParseArgs(os.Args[1:])
-	if err != nil {
-		log.Fatal(err)
-	}
+
+	// program flags
+	port := flag.String("port", "", "the port the server should listen on");
+	logfile := flag.String("logfile", "", "the path to log file the program should write logs to")
+	flag.Parse();
+
+	configs := GetServerConfig(*port, *logfile)
 
 	s, err := server.NewServer(configs)
 	if err != nil {
