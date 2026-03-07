@@ -1,9 +1,14 @@
+// main_base_test.go covers the original project requirements.
+// DO NOT MODIFY – canonical acceptance suite.
 package main
 
 import (
 	"bufio"
 	"fmt"
+	"io"
+	"log"
 	"net"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -13,301 +18,751 @@ import (
 	"net-cat/internal/server"
 )
 
-// THESE TESTS ARE FOR THE ORIGINAL PROJECT REQUIREMENTS AND SHOULD NOT BE CHANGED.
+// TestMain silences server-side log output so it does not pollute go test output.
+func TestMain(m *testing.M) {
+	log.SetOutput(io.Discard)
+	if f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
+		os.Stderr = f
+	}
+	os.Exit(m.Run())
+}
 
-// ─────────────────────────────────────────────
-// Test helpers
-// ─────────────────────────────────────────────
+// ── helpers ───────────────────────────────────────────────────────────────────
 
 const testTimeout = 3 * time.Second
 
-// listenAddr returns the server's listening address as a plain string,
-// e.g. "[::]:8989".  server.Server embeds net.Listener whose Addr() returns
-// net.Addr, so this thin wrapper avoids scattering .String() calls everywhere.
-func listenAddr(s *server.Server) string {
-	return s.Listener.Addr().String()
-}
+func listenAddr(s *server.Server) string { return s.Listener.Addr().String() }
 
-// startTestServer starts a Server on a random OS-chosen port and registers
-// a cleanup hook that calls Stop() when the test finishes.
 func startTestServer(t *testing.T, cfg server.Config) *server.Server {
 	t.Helper()
-	cfg.Port = "0" // let the OS pick a free port
+	cfg.Port = "0"
 	s, err := server.NewServer(cfg)
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
-
-	// Run() starts the logger, chat-room, and accept-loop goroutines and then
-	// blocks. Launch it in the background so the test can proceed.
 	go s.Run()
-
 	t.Cleanup(func() { s.Stop() })
 	return s
 }
 
-// dialClient connects to addr and returns the connection together with a
-// line-buffered reader. The connection is closed automatically when the
-// test ends.
 func dialClient(t *testing.T, addr string) (net.Conn, *bufio.Reader) {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp", addr, testTimeout)
 	if err != nil {
 		t.Fatalf("dial %s: %v", addr, err)
 	}
-
 	t.Cleanup(func() { conn.Close() })
 	return conn, bufio.NewReader(conn)
 }
 
-// readUntil reads lines from r until one of them contains substr, or until
-// the timeout elapses. It returns the full accumulated output.
-// NOTE: prefer readUntilConn when you also have the underlying net.Conn so
-// that per-iteration deadlines can be applied.
+// readUntil reads from r until substr appears or timeout elapses.
 func readUntil(t *testing.T, r *bufio.Reader, substr string, timeout time.Duration) string {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	var buf strings.Builder
-
 	for time.Now().Before(deadline) {
 		line, err := r.ReadString('\n')
-
 		buf.WriteString(line)
 		if strings.Contains(buf.String(), substr) {
 			return buf.String()
 		}
-
 		if err != nil {
 			break
 		}
 	}
-
 	return buf.String()
 }
 
-// readUntilConn is like readUntil but also accepts the net.Conn to set
-// per-read deadlines properly.
-//
-// Each iteration uses a short 200 ms deadline so a temporarily quiet
-// connection doesn't block us for the full timeout.  The iteration deadline
-// is always clamped to the overall deadline so it can never push reads
-// beyond the intended limit.
+// readUntilConn is like readUntil but sets per-read deadlines on conn.
 func readUntilConn(t *testing.T, conn net.Conn, r *bufio.Reader, substr string, timeout time.Duration) string {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
-	defer conn.SetDeadline(time.Time{}) // clear deadline when done
-
+	defer conn.SetDeadline(time.Time{})
 	var buf strings.Builder
-
 	for time.Now().Before(deadline) {
-		// Clamp per-iteration deadline so it never exceeds the outer deadline.
-		iterDeadline := time.Now().Add(200 * time.Millisecond)
-		if iterDeadline.After(deadline) {
-			iterDeadline = deadline
+		iter := time.Now().Add(200 * time.Millisecond)
+		if iter.After(deadline) {
+			iter = deadline
 		}
-
-		_ = conn.SetDeadline(iterDeadline)
+		conn.SetDeadline(iter)
 		line, err := r.ReadString('\n')
-
 		buf.WriteString(line)
 		if strings.Contains(buf.String(), substr) {
 			return buf.String()
 		}
-
 		if err != nil {
 			break
 		}
 	}
-
 	return buf.String()
 }
 
-// sendLine writes a newline-terminated message to conn.
 func sendLine(t *testing.T, conn net.Conn, msg string) {
 	t.Helper()
-	_, err := fmt.Fprintln(conn, msg)
-	if err != nil {
+	if _, err := fmt.Fprintln(conn, msg); err != nil {
 		t.Errorf("sendLine(%q): %v", msg, err)
 	}
 }
 
-// joinChat performs the standard handshake: reads the logo+prompt, sends a
-// name, and returns the accumulated greeting text.
+// joinChat performs the name-handshake and returns the greeting text.
 func joinChat(t *testing.T, conn net.Conn, r *bufio.Reader, name string) string {
 	t.Helper()
 	greeting := readUntilConn(t, conn, r, server.NamePrompt, testTimeout)
-
 	if !strings.Contains(greeting, server.NamePrompt) {
-		t.Fatalf("did not receive name prompt; got: %q", greeting)
+		t.Fatalf("name prompt not received; got: %q", greeting)
 	}
-
 	sendLine(t, conn, name)
 	return greeting
 }
 
-// ─────────────────────────────────────────────
-// 1. Port Handling
-// ─────────────────────────────────────────────
+// ── 1. Port & args ────────────────────────────────────────────────────────────
 
 func TestDefaultPort(t *testing.T) {
-	// Attempt to bind on 8989; skip gracefully if the port is already taken.
-	s, err := server.NewServer(server.Config{}) // Port "" → PortDefault
+	s, err := server.NewServer(server.Config{})
 	if err != nil {
-		t.Skipf("port 8989 unavailable (%v) - skipping default-port test", err)
+		t.Skipf("port 8989 unavailable: %v", err)
 	}
 	defer s.Stop()
-
 	if !strings.HasSuffix(listenAddr(s), ":"+server.PortDefault) {
-		t.Errorf("expected server on port %s, got addr %s", server.PortDefault, listenAddr(s))
+		t.Errorf("want port %s, got addr %s", server.PortDefault, listenAddr(s))
 	}
 }
 
 func TestCustomPort(t *testing.T) {
 	t.Parallel()
 	s := startTestServer(t, server.Config{})
-	addr := listenAddr(s)
-
-	// addr looks like "[::]:NNNNN" or "0.0.0.0:NNNNN"
-	_, port, err := net.SplitHostPort(addr)
+	_, port, err := net.SplitHostPort(listenAddr(s))
 	if err != nil {
-		t.Fatalf("SplitHostPort(%q): %v", addr, err)
+		t.Fatalf("SplitHostPort: %v", err)
 	}
-
 	if port == "" || port == "0" {
 		t.Errorf("expected a real port number, got %q", port)
 	}
-
-	// Verify we can actually connect on that port.
-	conn, err := net.DialTimeout("tcp", addr, testTimeout)
+	c, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
 	if err != nil {
-		t.Fatalf("cannot connect to server on %s: %v", addr, err)
+		t.Fatalf("cannot connect: %v", err)
 	}
-
-	conn.Close()
+	c.Close()
 }
 
 func TestParseArgs(t *testing.T) {
-	const usageMsg = "[USAGE]: ./TCPChat $port"
-
-	tests := []struct {
-		name        string
-		args        []string
-		wantPort    string
-		wantErrText string
+	const usage = "[USAGE]: ./TCPChat $port"
+	cases := []struct {
+		name    string
+		args    []string
+		port    string
+		wantErr string
 	}{
 		{"no args → default", []string{}, server.PortDefault, ""},
 		{"one valid port", []string{"9090"}, "9090", ""},
-		{"two args → usage error", []string{"9090", "extra"}, "", usageMsg},
-		{"three args → usage error", []string{"a", "b", "c"}, "", usageMsg},
+		{"two args → usage error", []string{"9090", "extra"}, "", usage},
+		{"three args → usage error", []string{"a", "b", "c"}, "", usage},
 	}
-
-	for _, tc := range tests {
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := ParseArgs(tc.args)
-
-			if tc.wantErrText != "" {
-				if err == nil {
-					t.Fatalf("expected error %q, got nil", tc.wantErrText)
+			if tc.wantErr != "" {
+				if err == nil || err.Error() != tc.wantErr {
+					t.Fatalf("error: got %v, want %q", err, tc.wantErr)
 				}
-
-				if err.Error() != tc.wantErrText {
-					t.Fatalf("error text mismatch\n got:  %q\n want: %q", err.Error(), tc.wantErrText)
-				}
-
 				return
 			}
-
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-
-			if cfg.Port != tc.wantPort {
-				t.Errorf("cfg.Port: got %q, want %q", cfg.Port, tc.wantPort)
+			if cfg.Port != tc.port {
+				t.Errorf("port: got %q, want %q", cfg.Port, tc.port)
 			}
 		})
 	}
 }
 
-// ─────────────────────────────────────────────
-// 2. Connection Protocol
-// ─────────────────────────────────────────────
+// ── 2. Welcome sequence ───────────────────────────────────────────────────────
 
-func TestConnectionSendsLogoAndPrompt(t *testing.T) {
+// TestWelcomeSequence checks every element the spec mandates on first connect:
+// the Linux ASCII logo and the verbatim name prompt (including trailing space).
+func TestWelcomeSequence(t *testing.T) {
 	t.Parallel()
 	s := startTestServer(t, server.Config{})
 	conn, r := dialClient(t, listenAddr(s))
+	got := readUntilConn(t, conn, r, server.NamePrompt, testTimeout)
 
-	output := readUntilConn(t, conn, r, server.NamePrompt, testTimeout)
-
-	if !strings.Contains(output, server.WelcomeMessage) {
-		t.Errorf("Linux logo not found in greeting.\nGot:\n%s", output)
+	checks := []struct{ name, substr string }{
+		{"welcome banner", "Welcome to TCP-Chat!"},
+		{"logo _nnnn_", "_nnnn_"},
+		{"logo dGGGGMMb", "dGGGGMMb"},
+		{"logo MMMMMP", "MMMMMP"},
+		{"exact prompt", "[ENTER YOUR NAME]: "},
 	}
-	if !strings.Contains(output, server.NamePrompt) {
-		t.Errorf("name prompt %q not found.\nGot:\n%s", server.NamePrompt, output)
-	}
-}
-
-// TestEmptyNameRejection verifies that a client submitting only empty or
-// whitespace-only names exhausts the server's retry allowance, causing the
-// server to close the connection without ever admitting the client to the chat
-// room or broadcasting a join notification to others.
-func TestEmptyNameRejection(t *testing.T) {
-	t.Parallel()
-	s := startTestServer(t, server.Config{})
-
-	// Alice joins first and will watch for any spurious join notifications.
-	connA, rA := dialClient(t, listenAddr(s))
-	joinChat(t, connA, rA, "Alice")
-
-	// Client B attempts to join using only empty or whitespace-only names.
-	connB, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
-	if err != nil {
-		t.Fatalf("dial B: %v", err)
-	}
-	defer connB.Close()
-	rB := bufio.NewReader(connB)
-
-	// Wait for the welcome message and name prompt.
-	_ = readUntilConn(t, connB, rB, server.NamePrompt, testTimeout)
-
-	// Exhaust all server retries with empty/whitespace-only submissions.
-	// The server allows 3 attempts before closing the connection.
-	for _, badName := range []string{"", "   ", "\t"} {
-		sendLine(t, connB, badName)
-		time.Sleep(30 * time.Millisecond)
-	}
-
-	// The server must signal rejection and close the connection.
-	// "Retries exceeded" is the expected implementation message; an EOF or
-	// connection-reset read error also constitutes valid rejection.
-	got := readUntilConn(t, connB, rB, "exceeded", testTimeout)
-	if !strings.Contains(got, "exceeded") {
-		// Confirm the server at least closed the connection.
-		_ = connB.SetDeadline(time.Now().Add(300 * time.Millisecond))
-		buf := make([]byte, 1)
-		_, readErr := connB.Read(buf)
-		_ = connB.SetDeadline(time.Time{})
-		if readErr == nil {
-			t.Errorf("server did not reject empty-name client after retries; response: %q", got)
+	for _, c := range checks {
+		if !strings.Contains(got, c.substr) {
+			t.Errorf("%s: %q not found in greeting:\n%s", c.name, c.substr, got)
 		}
 	}
 
-	// Give the server time to process the client closure.
-	time.Sleep(100 * time.Millisecond)
+	// Complete the handshake so the server does not fall through handleConnection.
+	sendLine(t, conn, "WelcomeProbe")
+}
 
-	// Alice must NOT have received a join notification for the rejected client.
-	_ = connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
-	notifBuf := make([]byte, 512)
-	n, _ := connA.Read(notifBuf)
-	_ = connA.SetDeadline(time.Time{})
-	if n > 0 && strings.Contains(string(notifBuf[:n]), "joined") {
-		t.Errorf("Alice received spurious join notification for rejected client; got: %q",
-			string(notifBuf[:n]))
+// ── 3. Name handling ──────────────────────────────────────────────────────────
+
+func TestNameHandling(t *testing.T) {
+	t.Run("RepromptOnFirstEmpty", func(t *testing.T) {
+		t.Parallel()
+		s := startTestServer(t, server.Config{})
+		conn, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer conn.Close()
+		r := bufio.NewReader(conn)
+		readUntilConn(t, conn, r, server.NamePrompt, testTimeout)
+
+		sendLine(t, conn, "")
+
+		conn.SetDeadline(time.Now().Add(testTimeout))
+		buf := make([]byte, 256)
+		n, readErr := conn.Read(buf)
+		conn.SetDeadline(time.Time{})
+		if readErr != nil {
+			t.Errorf("server closed after first empty name instead of reprompting: %v", readErr)
+			return
+		}
+		if n == 0 {
+			t.Error("server sent nothing after first empty name; expected a reprompt or error message")
+		}
+
+		// Complete the handshake so the server goroutine exits cleanly.
+		sendLine(t, conn, "RepromptProbe")
+	})
+
+	t.Run("RejectionAfterRetries", func(t *testing.T) {
+		t.Parallel()
+		s := startTestServer(t, server.Config{})
+
+		// Observer: must NOT receive a join notification for the rejected client.
+		connA, rA := dialClient(t, listenAddr(s))
+		joinChat(t, connA, rA, "Alice")
+
+		conn, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer conn.Close()
+		r := bufio.NewReader(conn)
+		readUntilConn(t, conn, r, server.NamePrompt, testTimeout)
+
+		for _, bad := range []string{"", "   ", "\t"} {
+			sendLine(t, conn, bad)
+			time.Sleep(30 * time.Millisecond)
+		}
+
+		got := readUntilConn(t, conn, r, "exceeded", testTimeout)
+		if !strings.Contains(got, "exceeded") {
+			conn.SetDeadline(time.Now().Add(300 * time.Millisecond))
+			buf := make([]byte, 1)
+			_, closeErr := conn.Read(buf)
+			conn.SetDeadline(time.Time{})
+			if closeErr == nil {
+				t.Errorf("server did not reject client after empty-name retries; got: %q", got)
+			}
+		}
+
+		time.Sleep(100 * time.Millisecond)
+		connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
+		notif := make([]byte, 512)
+		n, _ := connA.Read(notif)
+		connA.SetDeadline(time.Time{})
+		if n > 0 && strings.Contains(string(notif[:n]), "joined") {
+			t.Errorf("Alice received spurious join notification for rejected client: %q", string(notif[:n]))
+		}
+		_ = rA
+	})
+}
+
+// ── 4. Message format ─────────────────────────────────────────────────────────
+
+// messageRE matches [YYYY-MM-DD HH:MM:SS][name]:
+var messageRE = regexp.MustCompile(`^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]\[.+\]:`)
+
+// TestMessageFormat checks all message-format requirements in a single pass:
+// the timestamp+name regex, the exact sender name in brackets, and that the
+// timestamp is current (within ±5 s).
+func TestMessageFormat(t *testing.T) {
+	t.Parallel()
+	s := startTestServer(t, server.Config{})
+
+	connA, rA := dialClient(t, listenAddr(s))
+	joinChat(t, connA, rA, "Alice")
+	connB, rB := dialClient(t, listenAddr(s))
+	joinChat(t, connB, rB, "Bob")
+	readUntilConn(t, connA, rA, "joined", testTimeout)
+
+	before := time.Now()
+	const payload = "hello world"
+	sendLine(t, connB, payload)
+	got := readUntilConn(t, connA, rA, payload, testTimeout)
+	after := time.Now()
+
+	tsRE := regexp.MustCompile(`\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]`)
+	for _, line := range strings.Split(strings.TrimSpace(got), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.Contains(line, payload) {
+			continue
+		}
+		if !messageRE.MatchString(line) {
+			t.Errorf("format wrong: %q", line)
+		}
+		if !strings.Contains(line, "[Bob]:") {
+			t.Errorf("sender name not in brackets: %q", line)
+		}
+		m := tsRE.FindStringSubmatch(line)
+		if len(m) < 2 {
+			t.Errorf("no timestamp in: %q", line)
+			return
+		}
+		ts, err := time.ParseInLocation("2006-01-02 15:04:05", m[1], time.Local)
+		if err != nil {
+			t.Errorf("bad timestamp %q: %v", m[1], err)
+			return
+		}
+		const window = 5 * time.Second
+		if ts.Before(before.Add(-window)) || ts.After(after.Add(window)) {
+			t.Errorf("timestamp %s outside [%s, %s]",
+				ts.Format(time.RFC3339), before.Format(time.RFC3339), after.Format(time.RFC3339))
+		}
+		return
+	}
+	t.Errorf("never received %q; full output: %q", payload, got)
+	_ = rB
+}
+
+// ── 5. Broadcast ──────────────────────────────────────────────────────────────
+
+func TestBroadcastToOthersOnly(t *testing.T) {
+	t.Parallel()
+	s := startTestServer(t, server.Config{})
+
+	connA, rA := dialClient(t, listenAddr(s))
+	joinChat(t, connA, rA, "Alice")
+	connB, rB := dialClient(t, listenAddr(s))
+	joinChat(t, connB, rB, "Bob")
+	connC, rC := dialClient(t, listenAddr(s))
+	joinChat(t, connC, rC, "Carol")
+
+	readUntilConn(t, connA, rA, "Carol", testTimeout)
+	readUntilConn(t, connB, rB, "Carol", testTimeout)
+
+	token := "uniquepayload42"
+	sendLine(t, connA, token)
+
+	if got := readUntilConn(t, connB, rB, token, testTimeout); !strings.Contains(got, token) {
+		t.Errorf("Bob did not receive Alice's message; got: %q", got)
+	}
+	if got := readUntilConn(t, connC, rC, token, testTimeout); !strings.Contains(got, token) {
+		t.Errorf("Carol did not receive Alice's message; got: %q", got)
+	}
+
+	// Sender must NOT receive her own message.
+	connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	selfBuf := make([]byte, 512)
+	n, _ := connA.Read(selfBuf)
+	connA.SetDeadline(time.Time{})
+	if strings.Contains(string(selfBuf[:n]), token) {
+		t.Error("Alice received her own message (sender must be excluded from broadcast)")
 	}
 }
 
-// TestConcurrentClients connects many clients at once.
-// Run with -race to detect data races.
+func TestEmptyMessageNotBroadcast(t *testing.T) {
+	t.Parallel()
+	s := startTestServer(t, server.Config{})
+
+	connA, rA := dialClient(t, listenAddr(s))
+	joinChat(t, connA, rA, "Alice")
+	connB, rB := dialClient(t, listenAddr(s))
+	joinChat(t, connB, rB, "Bob")
+	readUntilConn(t, connA, rA, "joined", testTimeout)
+
+	// Raw writes: exact bytes, no extra newline from Fprintln.
+	for _, payload := range [][]byte{
+		[]byte("\n"),
+		[]byte("   \n"),
+		[]byte("\t\n"),
+		[]byte("  \t  \n"),
+	} {
+		if _, err := connB.Write(payload); err != nil {
+			t.Fatalf("Write(%q): %v", payload, err)
+		}
+	}
+	for _, empty := range []string{"", "   ", "\t", "  \t  "} {
+		sendLine(t, connB, empty)
+	}
+
+	time.Sleep(200 * time.Millisecond)
+
+	connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	buf := make([]byte, 512)
+	n, _ := connA.Read(buf)
+	connA.SetDeadline(time.Time{})
+	if n > 0 {
+		t.Errorf("Alice received data from empty/whitespace messages; got %q", string(buf[:n]))
+	}
+	_ = rB
+}
+
+// ── 6. Chat history ───────────────────────────────────────────────────────────
+
+func TestChatHistoryDeliveredToNewClient(t *testing.T) {
+	t.Parallel()
+	s := startTestServer(t, server.Config{})
+
+	connA, rA := dialClient(t, listenAddr(s))
+	joinChat(t, connA, rA, "Alice")
+	connB, rB := dialClient(t, listenAddr(s))
+	joinChat(t, connB, rB, "Bob")
+	readUntilConn(t, connA, rA, "joined", testTimeout)
+
+	sendLine(t, connB, "first message")
+	sendLine(t, connB, "second message")
+	readUntilConn(t, connA, rA, "second message", testTimeout)
+
+	// Carol joins late.
+	connC, rC := dialClient(t, listenAddr(s))
+	carolGreeting := joinChat(t, connC, rC, "Carol")
+	extra := readUntilConn(t, connC, rC, "second message", testTimeout)
+	all := carolGreeting + extra
+
+	for _, msg := range []string{"first message", "second message"} {
+		if !strings.Contains(all, msg) {
+			t.Errorf("Carol did not receive history %q", msg)
+		}
+	}
+
+	// History lines must carry the [YYYY-MM-DD HH:MM:SS][name]: format.
+	for _, line := range strings.Split(strings.TrimSpace(extra), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.Contains(line, "first message") || strings.Contains(line, "second message") {
+			if !messageRE.MatchString(line) {
+				t.Errorf("history line format wrong: %q", line)
+			}
+		}
+	}
+
+	// System notifications must NOT appear in history.
+	if strings.Contains(extra, "has joined our chat") || strings.Contains(extra, "has left our chat") {
+		t.Errorf("Carol received system notifications in history (only user messages must be replayed):\n%s", extra)
+	}
+	_ = rB
+	_ = rC
+}
+
+// TestHistoryPreservesChronologicalOrder verifies messages are replayed to
+// late-joining clients in the exact order they were originally sent.
+func TestHistoryPreservesChronologicalOrder(t *testing.T) {
+	t.Parallel()
+	s := startTestServer(t, server.Config{})
+
+	connA, rA := dialClient(t, listenAddr(s))
+	joinChat(t, connA, rA, "Alice")
+	connB, rB := dialClient(t, listenAddr(s))
+	joinChat(t, connB, rB, "Bob")
+	readUntilConn(t, connA, rA, "joined", testTimeout)
+
+	ordered := []string{"seq-alpha", "seq-beta", "seq-gamma", "seq-delta"}
+	for _, m := range ordered {
+		sendLine(t, connA, m)
+		time.Sleep(10 * time.Millisecond)
+	}
+	readUntilConn(t, connB, rB, ordered[len(ordered)-1], testTimeout)
+
+	connC, rC := dialClient(t, listenAddr(s))
+	joinChat(t, connC, rC, "Carol")
+	history := readUntilConn(t, connC, rC, ordered[len(ordered)-1], testTimeout)
+
+	lineIndex := make(map[string]int)
+	for idx, line := range strings.Split(strings.TrimSpace(history), "\n") {
+		for _, m := range ordered {
+			if strings.Contains(line, m) {
+				lineIndex[m] = idx
+			}
+		}
+	}
+	for i := 1; i < len(ordered); i++ {
+		prev, cur := ordered[i-1], ordered[i]
+		ip, okp := lineIndex[prev]
+		ic, okc := lineIndex[cur]
+		if !okp {
+			t.Errorf("history missing %q", prev)
+			continue
+		}
+		if !okc {
+			t.Errorf("history missing %q", cur)
+			continue
+		}
+		if ip >= ic {
+			t.Errorf("history out of order: %q (line %d) should precede %q (line %d)", prev, ip, cur, ic)
+		}
+	}
+	_ = rB
+	_ = rC
+}
+
+// ── 7. Notifications ──────────────────────────────────────────────────────────
+
+func TestNotifications(t *testing.T) {
+	t.Run("JoinNotifiesExistingClients", func(t *testing.T) {
+		t.Parallel()
+		s := startTestServer(t, server.Config{})
+
+		connA, rA := dialClient(t, listenAddr(s))
+		joinChat(t, connA, rA, "Alice")
+		connB, rB := dialClient(t, listenAddr(s))
+		joinChat(t, connB, rB, "Bob")
+
+		got := readUntilConn(t, connA, rA, "joined", testTimeout)
+		if !strings.Contains(got, "Bob") {
+			t.Errorf("join notification missing 'Bob'; got: %q", got)
+		}
+		if !strings.Contains(got, "has joined our chat") {
+			t.Errorf("join notification missing phrase; got: %q", got)
+		}
+		_ = rB
+	})
+
+	t.Run("JoinDoesNotNotifySelf", func(t *testing.T) {
+		t.Parallel()
+		s := startTestServer(t, server.Config{})
+
+		conn, r := dialClient(t, listenAddr(s))
+		joinChat(t, conn, r, "Alice")
+
+		conn.SetDeadline(time.Now().Add(300 * time.Millisecond))
+		buf := make([]byte, 512)
+		n, _ := conn.Read(buf)
+		conn.SetDeadline(time.Time{})
+
+		if strings.Contains(string(buf[:n]), "Alice has joined") {
+			t.Errorf("joining client received its own join notification: %q", string(buf[:n]))
+		}
+		_ = r
+	})
+
+	// LeaveNotifiesAllPeers covers both single-peer and multi-peer leave scenarios.
+	t.Run("LeaveNotifiesAllPeers", func(t *testing.T) {
+		t.Parallel()
+		s := startTestServer(t, server.Config{})
+
+		connA, rA := dialClient(t, listenAddr(s))
+		joinChat(t, connA, rA, "Alice")
+		connB, rB := dialClient(t, listenAddr(s))
+		joinChat(t, connB, rB, "Bob")
+		connC, rC := dialClient(t, listenAddr(s))
+		joinChat(t, connC, rC, "Carol")
+
+		readUntilConn(t, connA, rA, "Carol", testTimeout)
+		readUntilConn(t, connB, rB, "Carol", testTimeout)
+
+		connC.Close()
+
+		for _, tc := range []struct {
+			who  string
+			conn net.Conn
+			r    *bufio.Reader
+		}{
+			{"Alice", connA, rA},
+			{"Bob", connB, rB},
+		} {
+			got := readUntilConn(t, tc.conn, tc.r, "left", testTimeout)
+			if !strings.Contains(got, "Carol") {
+				t.Errorf("%s: leave notification missing 'Carol'; got: %q", tc.who, got)
+			}
+			if !strings.Contains(got, "has left our chat") {
+				t.Errorf("%s: leave notification missing phrase; got: %q", tc.who, got)
+			}
+		}
+		_ = rC
+	})
+}
+
+// ── 8. Broadcast completeness ─────────────────────────────────────────────────
+
+// TestAllActiveClientsReceiveBroadcast is a stricter N-client variant of
+// TestBroadcastToOthersOnly (spec: "All Clients must receive the messages").
+func TestAllActiveClientsReceiveBroadcast(t *testing.T) {
+	t.Parallel()
+	const numReceivers = 4
+	s := startTestServer(t, server.Config{})
+
+	connSender, rSender := dialClient(t, listenAddr(s))
+	joinChat(t, connSender, rSender, "Sender")
+
+	type peer struct {
+		conn net.Conn
+		r    *bufio.Reader
+		name string
+	}
+	peers := make([]peer, numReceivers)
+	for i := range peers {
+		name := fmt.Sprintf("Rcvr%d", i)
+		conn, r := dialClient(t, listenAddr(s))
+		joinChat(t, conn, r, name)
+		peers[i] = peer{conn, r, name}
+	}
+	readUntilConn(t, connSender, rSender, fmt.Sprintf("Rcvr%d", numReceivers-1), testTimeout)
+
+	token := "broadcast-all-XYZ"
+	sendLine(t, connSender, token)
+
+	for _, p := range peers {
+		if got := readUntilConn(t, p.conn, p.r, token, testTimeout); !strings.Contains(got, token) {
+			t.Errorf("%s did not receive broadcast %q", p.name, token)
+		}
+	}
+
+	connSender.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	selfBuf := make([]byte, 512)
+	n, _ := connSender.Read(selfBuf)
+	connSender.SetDeadline(time.Time{})
+	if strings.Contains(string(selfBuf[:n]), token) {
+		t.Error("sender received its own broadcast")
+	}
+}
+
+// ── 9. Connection limit ───────────────────────────────────────────────────────
+
+func TestDefaultConnectionLimit(t *testing.T) {
+	t.Parallel()
+	const defaultMax = 10
+	s := startTestServer(t, server.Config{})
+
+	var conns []net.Conn
+	t.Cleanup(func() {
+		for _, c := range conns {
+			c.Close()
+		}
+	})
+	for i := 0; i < defaultMax; i++ {
+		conn, r := dialClient(t, listenAddr(s))
+		joinChat(t, conn, r, fmt.Sprintf("user%d", i))
+		conns = append(conns, conn)
+	}
+
+	extra, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
+	if err != nil {
+		return // connection refused counts as rejection
+	}
+	defer extra.Close()
+
+	extra.SetDeadline(time.Now().Add(testTimeout))
+	buf := make([]byte, 256)
+	n, readErr := extra.Read(buf)
+	extra.SetDeadline(time.Time{})
+
+	if readErr == nil && n > 0 {
+		msg := strings.ToLower(string(buf[:n]))
+		if !strings.Contains(msg, "full") && !strings.Contains(msg, "max") &&
+			!strings.Contains(msg, "limit") && !strings.Contains(msg, "reject") {
+			extra.SetDeadline(time.Now().Add(500 * time.Millisecond))
+			_, closeErr := extra.Read(make([]byte, 1))
+			if closeErr == nil {
+				t.Error("11th connection was accepted; server must enforce the default limit of 10")
+			}
+		}
+	}
+}
+
+// ── 10. Resilience ────────────────────────────────────────────────────────────
+
+func TestRemainingClientsUnaffectedAfterDisconnect(t *testing.T) {
+	t.Parallel()
+	s := startTestServer(t, server.Config{})
+
+	connA, rA := dialClient(t, listenAddr(s))
+	joinChat(t, connA, rA, "Alice")
+	connB, rB := dialClient(t, listenAddr(s))
+	joinChat(t, connB, rB, "Bob")
+	connC, rC := dialClient(t, listenAddr(s))
+	joinChat(t, connC, rC, "Carol")
+
+	readUntilConn(t, connA, rA, "Carol", testTimeout)
+	readUntilConn(t, connB, rB, "Carol", testTimeout)
+
+	connB.Close()
+	time.Sleep(100 * time.Millisecond)
+
+	token := "stillalive99"
+	sendLine(t, connA, token)
+	if got := readUntilConn(t, connC, rC, token, testTimeout); !strings.Contains(got, token) {
+		t.Errorf("Carol lost connection after Bob left; did not receive %q", got)
+	}
+
+	connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	_, err := connA.Read(make([]byte, 1))
+	connA.SetDeadline(time.Time{})
+	if err != nil && strings.Contains(err.Error(), "EOF") {
+		t.Error("Alice was disconnected after Bob left")
+	}
+	_ = rB
+}
+
+// TestServerStopIsClean verifies Stop() completes without panicking when
+// active clients are present.
+//
+// Known failure mode: ChatRoom.stop() writes to s.chatRooms after
+// Server.Stop() sets s.chatRooms = nil → nil-map panic.
+func TestServerStopIsClean(t *testing.T) {
+	cfg := server.Config{Port: "0"}
+	s, err := server.NewServer(cfg)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	go s.Run()
+	time.Sleep(50 * time.Millisecond)
+
+	conn, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
+	if err != nil {
+		s.Stop()
+		t.Fatalf("dial: %v", err)
+	}
+	r := bufio.NewReader(conn)
+	readUntilConn(t, conn, r, server.NamePrompt, testTimeout)
+	fmt.Fprintln(conn, "Stopper")
+	time.Sleep(50 * time.Millisecond)
+
+	s.Stop()
+	conn.Close()
+}
+
+func TestServerGracefulOnSuddenDisconnect(t *testing.T) {
+	t.Parallel()
+	s := startTestServer(t, server.Config{})
+
+	connA, rA := dialClient(t, listenAddr(s))
+	joinChat(t, connA, rA, "Alice")
+
+	// Bob connects then immediately drops.
+	connB, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	connB.Close()
+	time.Sleep(100 * time.Millisecond)
+
+	connC, rC := dialClient(t, listenAddr(s))
+	joinChat(t, connC, rC, "Carol")
+	token := "serveralive"
+	sendLine(t, connC, token)
+
+	if got := readUntilConn(t, connA, rA, token, testTimeout); !strings.Contains(got, token) {
+		t.Errorf("server appears to have crashed after abrupt disconnect; Alice got: %q", got)
+	}
+	_ = rC
+}
+
+// TestConcurrentClients connects numClients simultaneously. Run with -race.
 func TestConcurrentClients(t *testing.T) {
 	t.Parallel()
 	const numClients = 5
@@ -321,7 +776,6 @@ func TestConcurrentClients(t *testing.T) {
 			conn, r := dialClient(t, listenAddr(s))
 			name := fmt.Sprintf("user%d", id)
 			joinChat(t, conn, r, name)
-			// send one message and disconnect
 			sendLine(t, conn, "hello from "+name)
 			time.Sleep(50 * time.Millisecond)
 			conn.Close()
@@ -334,368 +788,5 @@ func TestConcurrentClients(t *testing.T) {
 	case <-done:
 	case <-time.After(testTimeout):
 		t.Error("timed out waiting for concurrent clients")
-	}
-}
-
-// ─────────────────────────────────────────────
-// 3. Messaging & Formatting
-// ─────────────────────────────────────────────
-
-// messageRE matches the required format: [YYYY-MM-DD HH:MM:SS][name]:text
-var messageRE = regexp.MustCompile(`^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]\[.+\]:`)
-
-func TestMessageFormat(t *testing.T) {
-	t.Parallel()
-	s := startTestServer(t, server.Config{})
-
-	// Alice connects
-	connA, rA := dialClient(t, listenAddr(s))
-	joinChat(t, connA, rA, "Alice")
-
-	// Bob connects
-	connB, rB := dialClient(t, listenAddr(s))
-	joinChat(t, connB, rB, "Bob")
-
-	// drain join notification at Alice's side
-	readUntilConn(t, connA, rA, "joined", testTimeout)
-
-	// Bob sends a message
-	sendLine(t, connB, "hello world")
-
-	// Alice should receive it in the correct format
-	got := readUntilConn(t, connA, rA, "hello world", testTimeout)
-	for _, line := range strings.Split(strings.TrimSpace(got), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.Contains(line, "hello world") {
-			if !messageRE.MatchString(line) {
-				t.Errorf("message format wrong.\n got:  %q\n want: [YYYY-MM-DD HH:MM:SS][Bob]:hello world", line)
-			}
-			return
-		}
-	}
-	t.Errorf("never received 'hello world' at Alice; full output: %q", got)
-}
-
-func TestBroadcastToOthersOnly(t *testing.T) {
-	t.Parallel()
-	s := startTestServer(t, server.Config{})
-
-	connA, rA := dialClient(t, listenAddr(s))
-	joinChat(t, connA, rA, "Alice")
-
-	connB, rB := dialClient(t, listenAddr(s))
-	joinChat(t, connB, rB, "Bob")
-
-	connC, rC := dialClient(t, listenAddr(s))
-	joinChat(t, connC, rC, "Carol")
-
-	// drain join notifications
-	readUntilConn(t, connA, rA, "Carol", testTimeout)
-	readUntilConn(t, connB, rB, "Carol", testTimeout)
-
-	token := "uniquepayload42"
-	sendLine(t, connA, token)
-
-	// Bob must receive it
-	bobGot := readUntilConn(t, connB, rB, token, testTimeout)
-	if !strings.Contains(bobGot, token) {
-		t.Errorf("Bob did not receive Alice's message; got: %q", bobGot)
-	}
-
-	// Carol must receive it
-	carolGot := readUntilConn(t, connC, rC, token, testTimeout)
-	if !strings.Contains(carolGot, token) {
-		t.Errorf("Carol did not receive Alice's message; got: %q", carolGot)
-	}
-
-	// Alice must NOT receive her own message; set a short deadline
-	_ = connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
-	selfBuf := make([]byte, 512)
-	n, _ := connA.Read(selfBuf)
-	_ = connA.SetDeadline(time.Time{})
-	if strings.Contains(string(selfBuf[:n]), token) {
-		t.Errorf("Alice received her own message (should not broadcast to sender)")
-	}
-}
-
-func TestEmptyMessageNotBroadcast(t *testing.T) {
-	t.Parallel()
-	s := startTestServer(t, server.Config{})
-
-	connA, rA := dialClient(t, listenAddr(s))
-	joinChat(t, connA, rA, "Alice")
-
-	connB, rB := dialClient(t, listenAddr(s))
-	joinChat(t, connB, rB, "Bob")
-
-	// drain join notification at Alice's side before the empty-message probes
-	readUntilConn(t, connA, rA, "joined", testTimeout)
-
-	// Send empty/whitespace payloads as raw byte writes so the exact bytes that
-	// reach the server are unambiguous (no extra \n from fmt.Fprintln).
-	rawPayloads := [][]byte{
-		[]byte("\n"),       // bare newline — empty line
-		[]byte("   \n"),    // spaces only
-		[]byte("\t\n"),     // tab only
-		[]byte("  \t  \n"), // mixed whitespace
-	}
-	for _, payload := range rawPayloads {
-		if _, err := connB.Write(payload); err != nil {
-			t.Fatalf("Write(%q): %v", payload, err)
-		}
-	}
-	// Also exercise the sendLine path (which appends its own \n).
-	for _, empty := range []string{"", "   ", "\t", "  \t  "} {
-		sendLine(t, connB, empty)
-	}
-
-	// Give the server time to process every write.
-	time.Sleep(200 * time.Millisecond)
-
-	// Alice's TCP socket must have received absolutely nothing from any of the
-	// empty/whitespace messages — the spec says "Do not broadcast EMPTY messages".
-	_ = connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
-	buf := make([]byte, 512)
-	n, _ := connA.Read(buf)
-	_ = connA.SetDeadline(time.Time{})
-	if n > 0 {
-		t.Errorf("Alice received data from empty/whitespace-only messages; got %q", string(buf[:n]))
-	}
-	_ = rB // used in joinChat above
-}
-
-// ─────────────────────────────────────────────
-// 4. Chat History & Notifications
-// ─────────────────────────────────────────────
-
-func TestChatHistoryDeliveredToNewClient(t *testing.T) {
-	t.Parallel()
-	s := startTestServer(t, server.Config{})
-
-	connA, rA := dialClient(t, listenAddr(s))
-	joinChat(t, connA, rA, "Alice")
-
-	connB, rB := dialClient(t, listenAddr(s))
-	joinChat(t, connB, rB, "Bob")
-	// drain join notification at Alice
-	readUntilConn(t, connA, rA, "joined", testTimeout)
-
-	// Bob sends two messages
-	sendLine(t, connB, "first message")
-	sendLine(t, connB, "second message")
-	// wait for Alice to receive them (confirms server stored them)
-	readUntilConn(t, connA, rA, "second message", testTimeout)
-
-	// Carol joins later and should receive the history
-	connC, rC := dialClient(t, listenAddr(s))
-	carolGreeting := joinChat(t, connC, rC, "Carol")
-	// History is delivered right after the name is accepted; read until the
-	// last known message is visible.
-	extra := readUntilConn(t, connC, rC, "second message", testTimeout)
-	all := carolGreeting + extra
-
-	if !strings.Contains(all, "first message") {
-		t.Errorf("Carol did not receive 'first message' history; got:\n%s", all)
-	}
-	if !strings.Contains(all, "second message") {
-		t.Errorf("Carol did not receive 'second message' history; got:\n%s", all)
-	}
-
-	// Every history line that contains a user message must be in the required
-	// [YYYY-MM-DD HH:MM:SS][name]: format (spec: messages identified by time and name).
-	for _, line := range strings.Split(strings.TrimSpace(extra), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if strings.Contains(line, "first message") || strings.Contains(line, "second message") {
-			if !messageRE.MatchString(line) {
-				t.Errorf("history line does not match [YYYY-MM-DD HH:MM:SS][name]: format;\n got: %q", line)
-			}
-		}
-	}
-
-	// System messages (join/leave notifications) must NOT appear in history —
-	// only user-authored messages are stored (spec: "all previous messages sent").
-	if strings.Contains(extra, "has joined our chat") || strings.Contains(extra, "has left our chat") {
-		t.Errorf("Carol received system notifications in history; only user messages should be replayed;\n got:\n%s", extra)
-	}
-	_ = rB // used in joinChat above
-}
-
-func TestJoinNotification(t *testing.T) {
-	t.Parallel()
-	s := startTestServer(t, server.Config{})
-
-	connA, rA := dialClient(t, listenAddr(s))
-	joinChat(t, connA, rA, "Alice")
-
-	// Bob joins
-	connB, rB := dialClient(t, listenAddr(s))
-	joinChat(t, connB, rB, "Bob")
-
-	// Alice must receive a notification containing Bob's name AND the exact
-	// phrase "has joined our chat" — matching the project specification.
-	got := readUntilConn(t, connA, rA, "joined", testTimeout)
-	if !strings.Contains(got, "Bob") {
-		t.Errorf("Join notification does not mention Bob; got: %q", got)
-	}
-	if !strings.Contains(got, "has joined our chat") {
-		t.Errorf("Join notification missing expected phrase %q; got: %q",
-			"has joined our chat", got)
-	}
-	_ = rB // used in joinChat above
-}
-
-func TestLeaveNotification(t *testing.T) {
-	t.Parallel()
-	s := startTestServer(t, server.Config{})
-
-	connA, rA := dialClient(t, listenAddr(s))
-	joinChat(t, connA, rA, "Alice")
-
-	connB, rB := dialClient(t, listenAddr(s))
-	joinChat(t, connB, rB, "Bob")
-	// drain join notification before testing departure
-	readUntilConn(t, connA, rA, "joined", testTimeout)
-
-	// Bob disconnects
-	connB.Close()
-
-	// Alice must receive a departure notification containing Bob's name AND
-	// the exact phrase "has left our chat" — matching the project specification.
-	got := readUntilConn(t, connA, rA, "left", testTimeout)
-	if !strings.Contains(got, "Bob") {
-		t.Errorf("Leave notification does not mention Bob; got: %q", got)
-	}
-	if !strings.Contains(got, "has left our chat") {
-		t.Errorf("Leave notification missing expected phrase %q; got: %q",
-			"has left our chat", got)
-	}
-	_ = rB // used in joinChat above
-}
-
-func TestRemainingClientsUnaffectedAfterDisconnect(t *testing.T) {
-	t.Parallel()
-	s := startTestServer(t, server.Config{})
-
-	connA, rA := dialClient(t, listenAddr(s))
-	joinChat(t, connA, rA, "Alice")
-
-	connB, rB := dialClient(t, listenAddr(s))
-	joinChat(t, connB, rB, "Bob")
-
-	connC, rC := dialClient(t, listenAddr(s))
-	joinChat(t, connC, rC, "Carol")
-
-	// drain notifications
-	readUntilConn(t, connA, rA, "Carol", testTimeout)
-	readUntilConn(t, connB, rB, "Carol", testTimeout)
-
-	// Bob disconnects abruptly
-	connB.Close()
-	time.Sleep(100 * time.Millisecond)
-
-	// Alice and Carol must still be able to exchange messages
-	token := "stillalive99"
-	sendLine(t, connA, token)
-
-	carolGot := readUntilConn(t, connC, rC, token, testTimeout)
-	if !strings.Contains(carolGot, token) {
-		t.Errorf("Carol lost connection after Bob left; did not receive %q", token)
-	}
-
-	// Verify Alice's connection is also still alive
-	_ = connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
-	buf := make([]byte, 1)
-	_, err := connA.Read(buf) // should timeout, not EOF
-	_ = connA.SetDeadline(time.Time{})
-	if err != nil && strings.Contains(err.Error(), "EOF") {
-		t.Error("Alice was disconnected after Bob left")
-	}
-}
-
-// ─────────────────────────────────────────────
-// 5. Connection Limit (default: 10)
-// ─────────────────────────────────────────────
-
-func TestDefaultConnectionLimit(t *testing.T) {
-	t.Parallel()
-	const defaultMax = 10
-	s := startTestServer(t, server.Config{}) // default limit applies
-
-	var conns []net.Conn
-	t.Cleanup(func() {
-		for _, c := range conns {
-			c.Close()
-		}
-	})
-
-	// Fill up to the limit
-	for i := 0; i < defaultMax; i++ {
-		conn, r := dialClient(t, listenAddr(s))
-		joinChat(t, conn, r, fmt.Sprintf("user%d", i))
-		conns = append(conns, conn)
-	}
-
-	// The 11th connection should be rejected (closed immediately or
-	// receive a "server is full" style message).
-	extra, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
-	if err != nil {
-		// Connection refused - that is acceptable rejection.
-		return
-	}
-	defer extra.Close()
-
-	_ = extra.SetDeadline(time.Now().Add(testTimeout))
-	buf := make([]byte, 256)
-	n, readErr := extra.Read(buf)
-	_ = extra.SetDeadline(time.Time{})
-
-	// Either the connection got an EOF (closed by server) or a rejection message
-	if readErr == nil && n > 0 {
-		// If something was sent, it must indicate rejection
-		msg := strings.ToLower(string(buf[:n]))
-		if !strings.Contains(msg, "full") && !strings.Contains(msg, "max") &&
-			!strings.Contains(msg, "limit") && !strings.Contains(msg, "reject") {
-			// Try reading until EOF to confirm server closed it
-			extra.SetDeadline(time.Now().Add(500 * time.Millisecond))
-			io := make([]byte, 1)
-			_, closeErr := extra.Read(io)
-			if closeErr == nil {
-				t.Error("11th connection was accepted without a rejection; server should enforce limit of 10")
-			}
-		}
-	}
-	// If readErr != nil (EOF / connection reset) the server correctly closed it.
-}
-
-// TestServerGracefulOnSuddenDisconnect verifies the server does not panic or
-// crash when a client drops the connection without warning.
-func TestServerGracefulOnSuddenDisconnect(t *testing.T) {
-	t.Parallel()
-	s := startTestServer(t, server.Config{})
-
-	connA, rA := dialClient(t, listenAddr(s))
-	joinChat(t, connA, rA, "Alice")
-
-	// Bob connects and immediately kills the TCP connection
-	connB, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	connB.Close() // abrupt close before completing handshake
-
-	time.Sleep(100 * time.Millisecond)
-
-	// Alice must still be connected and reachable
-	connC, rC := dialClient(t, listenAddr(s))
-	joinChat(t, connC, rC, "Carol")
-	token := "serveralive"
-	sendLine(t, connC, token)
-
-	got := readUntilConn(t, connA, rA, token, testTimeout)
-	if !strings.Contains(got, token) {
-		t.Errorf("server appears to have crashed after abrupt disconnect; Alice got: %q", got)
 	}
 }

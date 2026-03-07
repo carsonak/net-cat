@@ -188,7 +188,13 @@ func (s *Server) handleConnection(conn net.Conn) {
 	s.roomsMu.RLock()
 	generalRoom := s.chatRooms["general"]
 	s.roomsMu.RUnlock()
-	client, _ := NewClient(conn, name, generalRoom, scanner)
+	client, err := NewClient(conn, name, generalRoom, scanner)
+	if err != nil {
+		log.Println("Error creating client:", err)
+		conn.Close()
+		s.ConnsCountAdd(-1)
+		return
+	}
 
 	log.Println("New client connected:", client)
 	// Start the write pump BEFORE registering so that when the ChatRoom sends
@@ -197,7 +203,15 @@ func (s *Server) handleConnection(conn net.Conn) {
 	// Without this ordering the Register send could deadlock if Receive fills up.
 	go client.WriteMessages()
 
-	generalRoom.Register <- client
+	select {
+	case generalRoom.Register <- client:
+	case <-s.done: // Server is shutting down.
+		close(client.Receive)
+		conn.Close()
+		s.ConnsCountAdd(-1)
+		return
+	}
+
 	// ReadMessages blocks here until the client disconnects.
 	client.ReadMessages(s)
 }
