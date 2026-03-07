@@ -38,5 +38,5 @@ func main() {
 	}
 	defer s.Stop()
 
-	s.Run() // Blocks until Stop() is called externally.
+	s.Run() // Blocks until Server.Stop() is called externally.
 }
