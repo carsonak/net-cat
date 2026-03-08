@@ -52,6 +52,8 @@ func (l *Logger) Run() {
 	for logMessage := range l.Logs {
 		if _, err := fmt.Fprintln(l.writer, logMessage); err != nil {
 			log.Println("logger.Run() failed: ", err)
+		} else {
+			l.writer.Flush()
 		}
 	}
 }
