@@ -1,36 +1,57 @@
 package main
 
 import (
-	"flag"
+	"errors"
+	"fmt"
 	"log"
+	"os"
+
+	"strings"
 
 	"net-cat/internal/server"
 )
 
-func GetServerConfig(port string, logfile string) server.Config {
-	configurations := server.Config{}
-	if len(port) != 0 {
-		configurations.Port = port
-	} else {
-		configurations.Port = server.PortDefault
-	}
-	if len(logfile) != 0 {
-		configurations.LogFile = logfile
-	} else {
-		configurations.LogFile = server.LogfileDefault
+func ParseArgs(input []string) (server.Config, error) {
+	config := server.Config{}
+
+	foo := []string{}
+
+	for _, in := range input {
+		if !strings.HasPrefix(in, "--") {
+			foo = append(foo, in)
+		} else if strings.HasPrefix(in, "--logfile=") {
+			config.LogFile = strings.Split(in, "=")[1]
+		} else if strings.HasPrefix(in, "--help") || strings.HasPrefix(in, "-h") {
+			return server.Config{}, errors.New("help")
+		}
 	}
 
-	return configurations
+	if len(foo) > 1 {
+		return server.Config{}, errors.New("[USAGE]: ./TCPChat $port")
+	}
+
+	if len(foo) == 1 {
+		config.Port = foo[0]
+	} else {
+		config.Port = server.PortDefault
+	}
+	return config, nil
+}
+
+func PrintHelp() {
+	fmt.Println("[USAGE]: ./TCPChat $port")
+	os.Exit(1)
 }
 
 func main() {
 
 	// program flags
-	port := flag.String("port", "", "the port the server should listen on");
-	logfile := flag.String("logfile", "", "the path to log file the program should write logs to")
-	flag.Parse();
+	args := os.Args[1:]
 
-	configs := GetServerConfig(*port, *logfile)
+	configs, err := ParseArgs(args)
+	if err != nil {
+		PrintHelp()
+	}
 
 	s, err := server.NewServer(configs)
 	if err != nil {
