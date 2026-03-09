@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 )
 
 // empty is a zero-size sentinel type. It can be used as a value where it
@@ -12,10 +13,10 @@ type empty struct{}
 
 // ChatRoom is a hub for conversations.
 // One goroutine runs the method Run() and all state changes go through
-// its channels so no extra locking is needed for chatters or history.
 type ChatRoom struct {
 	name   string
 	logger *Logger
+	mu     sync.Mutex
 	// chatters holds every client currently in this room.
 	chatters map[*Client]empty
 	// history is a flat slice of every ChatFormat()-ted message ever sent to
@@ -124,7 +125,7 @@ func (cr *ChatRoom) dropClient(toDrop *Client) {
 // stop runs after the event loop exits and ensures no goroutines are
 // left blocked on a Receive channel.
 func (cr *ChatRoom) stop(s *Server) {
-	for client, _ := range cr.chatters {
+	for client := range cr.chatters {
 		close(client.Receive)
 	}
 
@@ -132,4 +133,21 @@ func (cr *ChatRoom) stop(s *Server) {
 	s.roomsMu.Lock()
 	delete(s.chatRooms, cr.name)
 	s.roomsMu.Unlock()
+}
+
+func (r *ChatRoom) AnnounceExcept(except *Client, text string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for cl := range r.chatters {
+		if cl == except {
+			continue
+		}
+		// non-blocking send to avoid blocking the room loop if a client is slow
+		select {
+		case cl.Receive <- text:
+		default:
+			// drop if client's buffer is full
+		}
+	}
 }
