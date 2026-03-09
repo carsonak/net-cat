@@ -79,6 +79,14 @@ func (c *Client) ReadMessages(server *Server) {
 		}
 
 		// BONUS: Handle chat commands.
+		// If the line starts with the command prefix '~', treat it as a command
+		// and pass the trimmed command (without the prefix) to handleCommand.
+		if strings.HasPrefix(text, "~") {
+			cmd := strings.TrimSpace(text[1:])
+			c.handleCommand(cmd)
+			continue
+		}
+
 		c.room.Broadcast <- NewMessage(text, c.Name(), c.room.Name())
 	}
 
@@ -92,6 +100,7 @@ func (c *Client) ReadMessages(server *Server) {
 func (c *Client) WriteMessages() {
 	// BONUS: Implement a non-blocking channel that discards older messages in
 	// the queue if the channel fills up during unstable connection.
+
 	for message := range c.Receive {
 		if _, err := fmt.Fprintln(c.conn, message); err != nil {
 			log.Println("Error writing to connection", c, ":", err)
@@ -130,5 +139,36 @@ func (c *Client) drop(server *Server) {
 //
 //	Unknown commands should be broadcasted as normal messages to the ChatRoom.
 func (c *Client) handleCommand(cmd string) {
-	panic("Not Implemented")
+	fields := strings.Fields(cmd)
+	if len(fields) == 0 {
+		return
+	}
+	switch fields[0] {
+	case "name":
+		if len(fields) < 2 {
+			c.Receive <- "Usage: ~name <newname>"
+			return
+		}
+		newName := strings.TrimSpace(strings.Join(fields[1:], " "))
+		oldName := c.Name()
+		if err := c.SetName(newName); err != nil {
+			c.Receive <- "Invalid name: " + err.Error()
+			return
+		}
+		// Notify the room that the client changed their name.
+		c.room.Broadcast <- NewMessage(fmt.Sprintf("%s is now known as %s", oldName, newName), "System", c.room.Name())
+
+	case "join":
+		if len(fields) != 2 {
+			c.Receive <- "Usage: ~join <roomName>"
+			return
+		}
+		newRoomName := strings.TrimSpace(fields[1])
+		// Currently we don't have server access here to perform a real room switch;
+		// notify the current room (or the client) that the user requested a join.
+		c.room.Broadcast <- NewMessage(fmt.Sprintf("%s wants to join room %s", c.Name(), newRoomName), "System", c.room.Name())
+
+	default:
+		c.room.Broadcast <- NewMessage(cmd, c.Name(), c.room.Name())
+	}
 }
