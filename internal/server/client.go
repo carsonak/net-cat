@@ -155,8 +155,10 @@ func (c *Client) handleCommand(cmd string) {
 			c.Receive <- "Invalid name: " + err.Error()
 			return
 		}
-		// Notify the room that the client changed their name.
-		c.room.Broadcast <- NewMessage(fmt.Sprintf("%s is now known as %s", oldName, newName), "System", c.room.Name())
+		// Tell the client who changed their name.
+		c.Receive <- fmt.Sprintf("You are now known as %s", newName)
+		// Announce to everyone else in the room (but not the client itself).
+		c.room.AnnounceExcept(c, fmt.Sprintf("%s is now known as %s", oldName, newName))
 
 	case "join":
 		if len(fields) != 2 {
