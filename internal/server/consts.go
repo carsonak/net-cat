@@ -11,7 +11,6 @@ const (
 
 	CommandPrefix  = '~'
 	PortDefault    = "8989"
-	LogfileDefault = "../../logs/log_1.txt"
 	NamePrompt     = "[ENTER YOUR NAME]: "
 	WelcomeMessage = "Welcome to TCP-Chat!\n" +
 		"         _nnnn_\n" +
