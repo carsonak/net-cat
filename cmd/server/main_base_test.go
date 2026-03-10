@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"net-cat/internal/server"
+	"net-cat/internal/utils"
 )
 
 // TestMain silences server-side log output so it does not pollute go test output.
@@ -160,16 +161,19 @@ func TestParseArgs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := ParseArgs(tc.args)
+			cfg, err := utils.ParseArgs(tc.args)
 			if tc.wantErr != "" {
 				if err == nil || err.Error() != tc.wantErr {
 					t.Fatalf("error: got %v, want %q", err, tc.wantErr)
 				}
+
 				return
 			}
+
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
+
 			if cfg.Port != tc.port {
 				t.Errorf("port: got %q, want %q", cfg.Port, tc.port)
 			}
