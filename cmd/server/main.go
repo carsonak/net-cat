@@ -1,16 +1,15 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"os"
 
-	"strings"
-
 	"net-cat/internal/server"
+	"net-cat/internal/utils"
 )
 
+<<<<<<< HEAD
 func ParseArgs(input []string) (server.Config, error) {
 	config := server.Config{}
 
@@ -38,19 +37,21 @@ func ParseArgs(input []string) (server.Config, error) {
 	return config, nil
 }
 
+=======
+>>>>>>> bcf2384 (Refactor: Added better error handling and the max-connections option to ParseArgs)
 func PrintHelp() {
 	fmt.Println("[USAGE]: ./TCPChat $port")
 	os.Exit(1)
 }
 
 func main() {
-
 	// program flags
 	args := os.Args[1:]
 
-	configs, err := ParseArgs(args)
+	configs, err := utils.ParseArgs(args)
 	if err != nil {
-		PrintHelp()
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 
 	s, err := server.NewServer(configs)

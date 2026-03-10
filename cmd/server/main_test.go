@@ -36,7 +36,7 @@ func TestConfigurableLimitEnforced(t *testing.T) {
 		}
 	})
 
-	for i := 0; i < limit; i++ {
+	for i := range limit {
 		conn, r := dialClient(t, listenAddr(s))
 		joinChat(t, conn, r, fmt.Sprintf("u%d", i))
 		conns = append(conns, conn)
