@@ -10,7 +10,8 @@ import (
 
 // ParseArgs processes the slice of command line arguments passed to the net-cat program.
 func ParseArgs(arguments []string) (server.Config, error) {
-	configs := server.Config{}
+	errorConfig := server.Config{PrintHelp: true}
+	var configs server.Config
 	nonOptions := []string{}
 	i := 0
 	var arg string
@@ -46,7 +47,7 @@ func ParseArgs(arguments []string) (server.Config, error) {
 		if strings.HasPrefix(arg, "logfile") {
 			filename, err := handleOptionArgs(arg)
 			if err != nil {
-				return server.Config{}, err
+				return errorConfig, err
 			}
 
 			configs.LogFile = filename
@@ -55,22 +56,23 @@ func ParseArgs(arguments []string) (server.Config, error) {
 		} else if strings.HasPrefix(arg, "max-connections") {
 			numStr, err := handleOptionArgs(arg)
 			if err != nil {
-				return server.Config{}, err
+				return errorConfig, err
 			}
 
 			maxConns, err := Atoi(numStr)
 			if (err != nil && strings.Contains(err.Error(), "overflow")) || maxConns < 0 {
 				maxConns = -1
 			} else if err != nil {
-				return server.Config{}, fmt.Errorf("invalid argument to 'max-connections': %w", err)
+				return errorConfig, fmt.Errorf("invalid argument to 'max-connections': %w", err)
 			}
 
 			configs.MaxConnections = int32(maxConns)
 		} else {
-			return server.Config{}, fmt.Errorf("unrecognised option: %q", arguments[i])
+			return errorConfig, fmt.Errorf("unrecognised option: %q", arguments[i])
 		}
 	}
 
+	// This specific case requires this message.
 	if len(nonOptions) > 1 {
 		return server.Config{}, errors.New("[USAGE]: ./TCPChat $port")
 	}
