@@ -32,7 +32,7 @@ type ChatRoom struct {
 }
 
 // NewChatRoom allocates a ChatRoom with all channels initialised.
-func NewChatRoom(name string, chanBufferSize int32, logger *Logger) (*ChatRoom, error) {
+func NewChatRoom(name string, logger *Logger) (*ChatRoom, error) {
 	name = strings.TrimSpace(name)
 	if len(name) < 1 {
 		return nil, errors.New("name cannot be empty")
@@ -42,18 +42,14 @@ func NewChatRoom(name string, chanBufferSize int32, logger *Logger) (*ChatRoom, 
 		return nil, errors.New("Logger cannot be nil")
 	}
 
-	if chanBufferSize < MaxBufferedClients {
-		chanBufferSize = MaxBufferedClients
-	}
-
 	return &ChatRoom{
 		name:     name,
 		logger:   logger,
 		chatters: make(map[*Client]empty),
 		done:     make(chan empty),
 
-		Register:   make(chan *Client, chanBufferSize),
-		Unregister: make(chan *Client, chanBufferSize),
+		Register:   make(chan *Client, 64),
+		Unregister: make(chan *Client, 64),
 		Broadcast:  make(chan *Message, MaxBufferedMessages),
 	}, nil
 }
@@ -124,7 +120,7 @@ func (cr *ChatRoom) dropClient(toDrop *Client) {
 // stop runs after the event loop exits and ensures no goroutines are
 // left blocked on a Receive channel.
 func (cr *ChatRoom) stop(s *Server) {
-	for client, _ := range cr.chatters {
+	for client := range cr.chatters {
 		close(client.Receive)
 	}
 
