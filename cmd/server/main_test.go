@@ -88,7 +88,7 @@ func TestConfigurableLimitEnforced(t *testing.T) {
 	n, readErr := extra.Read(buf)
 
 	if readErr == nil && n > 0 {
-		extra.SetDeadline(time.Now().Add(500 * time.Millisecond))
+		extra.SetDeadline(time.Now().Add(100 * time.Millisecond))
 		io := make([]byte, 1)
 		_, closeErr := extra.Read(io)
 		if closeErr == nil {
@@ -142,7 +142,7 @@ func TestNameChangeCommand(t *testing.T) {
 	// drain join notification
 	readUntilConn(t, connA, rA, "Bob", testTimeout)
 	// drain Alice-joined notification at Bob (may already have been consumed)
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(10 * time.Millisecond)
 
 	// Alice changes her name
 	sendLine(t, connA, cmd)
@@ -187,7 +187,7 @@ func TestCommandPrefixConstant(t *testing.T) {
 			joinChat(t, connB, rB, "Beta")
 
 			readUntilConn(t, connA, rA, "Beta", testTimeout)
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(10 * time.Millisecond)
 
 			sendLine(t, connA, tc.cmd)
 
@@ -257,7 +257,7 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 	}
 
 	// Give the server a moment to settle join notifications.
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 
 	var wg sync.WaitGroup
 	for i, c := range clients {
@@ -266,7 +266,7 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < msgsPerSender; j++ {
 				sendLine(t, conn, fmt.Sprintf("msg%d-from-sender%d", j, id))
-				time.Sleep(5 * time.Millisecond)
+				time.Sleep(2 * time.Millisecond)
 			}
 		}(i, c.conn)
 	}
@@ -280,7 +280,7 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 	}
 
 	// Allow the server to flush logs, then stop it so the file is finalised.
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
 	s.Stop()
 
 	data, err := os.ReadFile(logFile)
@@ -338,7 +338,7 @@ func TestLogFileCreated(t *testing.T) {
 	sendLine(t, connA, "log existence probe")
 	readUntilConn(t, connB, rB, "log existence probe", testTimeout)
 
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 	s.Stop()
 
 	if _, err := os.Stat(logPath); err != nil {
@@ -366,7 +366,7 @@ func TestLogCapturesMessages(t *testing.T) {
 	sendLine(t, connA, payload)
 	readUntilConn(t, connB, rB, payload, testTimeout)
 
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 	s.Stop()
 
 	data, err := os.ReadFile(logPath)
@@ -418,28 +418,28 @@ func TestMultipleGroupChats(t *testing.T) {
 	connA, rA := dialClient(t, listenAddr(s))
 	joinChat(t, connA, rA, "Alpha")
 	sendLine(t, connA, prefix+"room alpha")
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(10 * time.Millisecond)
 
 	// Client B joins room "beta" – a different room.
 	connB, rB := dialClient(t, listenAddr(s))
 	joinChat(t, connB, rB, "Beta")
 	sendLine(t, connB, prefix+"room beta")
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(10 * time.Millisecond)
 
 	// Drain any pending notifications before the isolation probe.
-	connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	connA.SetDeadline(time.Now().Add(50 * time.Millisecond))
 	connA.Read(make([]byte, 1024)) //nolint:errcheck
 	connA.SetDeadline(time.Time{})
-	connB.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	connB.SetDeadline(time.Now().Add(50 * time.Millisecond))
 	connB.Read(make([]byte, 1024)) //nolint:errcheck
 	connB.SetDeadline(time.Time{})
 
 	// Alpha sends a message; Beta must NOT receive it if rooms are isolated.
 	token := "alpha-room-secret-XYZ"
 	sendLine(t, connA, token)
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
 
-	connB.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	connB.SetDeadline(time.Now().Add(50 * time.Millisecond))
 	buf := make([]byte, 512)
 	n, _ := connB.Read(buf)
 	connB.SetDeadline(time.Time{})
