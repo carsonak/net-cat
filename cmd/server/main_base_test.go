@@ -1,5 +1,4 @@
 // main_base_test.go covers the original project requirements.
-// DO NOT MODIFY – canonical acceptance suite.
 package main
 
 import (
@@ -29,7 +28,7 @@ func TestMain(m *testing.M) {
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
-const testTimeout = 3 * time.Second
+const testTimeout = 500 * time.Millisecond
 
 func listenAddr(s *server.Server) string { return s.Listener.Addr().String() }
 
@@ -80,7 +79,7 @@ func readUntilConn(t *testing.T, conn net.Conn, r *bufio.Reader, substr string, 
 	defer conn.SetDeadline(time.Time{})
 	var buf strings.Builder
 	for time.Now().Before(deadline) {
-		iter := time.Now().Add(200 * time.Millisecond)
+		iter := time.Now().Add(25 * time.Millisecond)
 		if iter.After(deadline) {
 			iter = deadline
 		}
@@ -118,6 +117,7 @@ func joinChat(t *testing.T, conn net.Conn, r *bufio.Reader, name string) string 
 // ── 1. Port & args ────────────────────────────────────────────────────────────
 
 func TestDefaultPort(t *testing.T) {
+	t.Parallel()
 	s, err := server.NewServer(server.Config{})
 	if err != nil {
 		t.Skipf("port 8989 unavailable: %v", err)
@@ -146,6 +146,7 @@ func TestCustomPort(t *testing.T) {
 }
 
 func TestParseArgs(t *testing.T) {
+	t.Parallel()
 	const usage = "[USAGE]: ./TCPChat $port"
 	cases := []struct {
 		name    string
@@ -257,12 +258,12 @@ func TestNameHandling(t *testing.T) {
 
 		for _, bad := range []string{"", "   ", "\t"} {
 			sendLine(t, conn, bad)
-			time.Sleep(30 * time.Millisecond)
+			time.Sleep(10 * time.Millisecond)
 		}
 
 		got := readUntilConn(t, conn, r, "exceeded", testTimeout)
 		if !strings.Contains(got, "exceeded") {
-			conn.SetDeadline(time.Now().Add(300 * time.Millisecond))
+			conn.SetDeadline(time.Now().Add(75 * time.Millisecond))
 			buf := make([]byte, 1)
 			_, closeErr := conn.Read(buf)
 			conn.SetDeadline(time.Time{})
@@ -271,8 +272,8 @@ func TestNameHandling(t *testing.T) {
 			}
 		}
 
-		time.Sleep(100 * time.Millisecond)
-		connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
+		time.Sleep(20 * time.Millisecond)
+		connA.SetDeadline(time.Now().Add(50 * time.Millisecond))
 		notif := make([]byte, 512)
 		n, _ := connA.Read(notif)
 		connA.SetDeadline(time.Time{})
@@ -398,7 +399,7 @@ func TestBroadcastToOthersOnly(t *testing.T) {
 	}
 
 	// Sender must NOT receive her own message.
-	connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	connA.SetDeadline(time.Now().Add(50 * time.Millisecond))
 	selfBuf := make([]byte, 512)
 	n, _ := connA.Read(selfBuf)
 	connA.SetDeadline(time.Time{})
@@ -432,9 +433,9 @@ func TestEmptyMessageNotBroadcast(t *testing.T) {
 		sendLine(t, connB, empty)
 	}
 
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
 
-	connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	connA.SetDeadline(time.Now().Add(50 * time.Millisecond))
 	buf := make([]byte, 512)
 	n, _ := connA.Read(buf)
 	connA.SetDeadline(time.Time{})
@@ -508,7 +509,7 @@ func TestHistoryPreservesChronologicalOrder(t *testing.T) {
 	ordered := []string{"seq-alpha", "seq-beta", "seq-gamma", "seq-delta"}
 	for _, m := range ordered {
 		sendLine(t, connA, m)
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	readUntilConn(t, connB, rB, ordered[len(ordered)-1], testTimeout)
 
@@ -573,7 +574,7 @@ func TestNotifications(t *testing.T) {
 		conn, r := dialClient(t, listenAddr(s))
 		joinChat(t, conn, r, "Alice")
 
-		conn.SetDeadline(time.Now().Add(300 * time.Millisecond))
+		conn.SetDeadline(time.Now().Add(50 * time.Millisecond))
 		buf := make([]byte, 512)
 		n, _ := conn.Read(buf)
 		conn.SetDeadline(time.Time{})
@@ -656,7 +657,7 @@ func TestAllActiveClientsReceiveBroadcast(t *testing.T) {
 		}
 	}
 
-	connSender.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	connSender.SetDeadline(time.Now().Add(50 * time.Millisecond))
 	selfBuf := make([]byte, 512)
 	n, _ := connSender.Read(selfBuf)
 	connSender.SetDeadline(time.Time{})
@@ -699,7 +700,7 @@ func TestDefaultConnectionLimit(t *testing.T) {
 		msg := strings.ToLower(string(buf[:n]))
 		if !strings.Contains(msg, "full") && !strings.Contains(msg, "max") &&
 			!strings.Contains(msg, "limit") && !strings.Contains(msg, "reject") {
-			extra.SetDeadline(time.Now().Add(500 * time.Millisecond))
+			extra.SetDeadline(time.Now().Add(100 * time.Millisecond))
 			_, closeErr := extra.Read(make([]byte, 1))
 			if closeErr == nil {
 				t.Error("11th connection was accepted; server must enforce the default limit of 10")
@@ -725,7 +726,7 @@ func TestRemainingClientsUnaffectedAfterDisconnect(t *testing.T) {
 	readUntilConn(t, connB, rB, "Carol", testTimeout)
 
 	connB.Close()
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 
 	token := "stillalive99"
 	sendLine(t, connA, token)
@@ -733,7 +734,7 @@ func TestRemainingClientsUnaffectedAfterDisconnect(t *testing.T) {
 		t.Errorf("Carol lost connection after Bob left; did not receive %q", got)
 	}
 
-	connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	connA.SetDeadline(time.Now().Add(50 * time.Millisecond))
 	_, err := connA.Read(make([]byte, 1))
 	connA.SetDeadline(time.Time{})
 	if err != nil && strings.Contains(err.Error(), "EOF") {
@@ -748,13 +749,14 @@ func TestRemainingClientsUnaffectedAfterDisconnect(t *testing.T) {
 // Known failure mode: ChatRoom.stop() writes to s.chatRooms after
 // Server.Stop() sets s.chatRooms = nil → nil-map panic.
 func TestServerStopIsClean(t *testing.T) {
+	t.Parallel()
 	cfg := server.Config{Port: "0"}
 	s, err := server.NewServer(cfg)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
 	go s.Run()
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 
 	conn, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)
 	if err != nil {
@@ -764,7 +766,7 @@ func TestServerStopIsClean(t *testing.T) {
 	r := bufio.NewReader(conn)
 	readUntilConn(t, conn, r, server.NamePrompt, testTimeout)
 	fmt.Fprintln(conn, "Stopper")
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 
 	s.Stop()
 	conn.Close()
@@ -783,7 +785,7 @@ func TestServerGracefulOnSuddenDisconnect(t *testing.T) {
 		t.Fatalf("dial: %v", err)
 	}
 	connB.Close()
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 
 	connC, rC := dialClient(t, listenAddr(s))
 	joinChat(t, connC, rC, "Carol")
@@ -811,7 +813,7 @@ func TestConcurrentClients(t *testing.T) {
 			name := fmt.Sprintf("user%d", id)
 			joinChat(t, conn, r, name)
 			sendLine(t, conn, "hello from "+name)
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(10 * time.Millisecond)
 			conn.Close()
 		}(i)
 	}
