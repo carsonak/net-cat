@@ -154,7 +154,7 @@ func TestParseArgs(t *testing.T) {
 		port    string
 		wantErr string
 	}{
-		{"no args → default", []string{}, server.PortDefault, ""},
+		{"no args → default", []string{}, "", ""},
 		{"one valid port", []string{"9090"}, "9090", ""},
 		{"two args → usage error", []string{"9090", "extra"}, "", usage},
 		{"three args → usage error", []string{"a", "b", "c"}, "", usage},

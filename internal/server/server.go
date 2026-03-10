@@ -41,8 +41,7 @@ func NewServer(configs Config) (*Server, error) {
 		configs.Port = PortDefault
 	}
 
-	// BONUS: Handle unlimited connections; maxConnections < 0.
-	if configs.MaxConnections <= 0 {
+	if configs.MaxConnections == 0 {
 		configs.MaxConnections = MaxClientsDefault
 	}
 
@@ -57,7 +56,7 @@ func NewServer(configs Config) (*Server, error) {
 		return nil, err
 	}
 
-	generalChatRoom, err := NewChatRoom("general", configs.MaxConnections, logger)
+	generalChatRoom, err := NewChatRoom("general", logger)
 	if err != nil {
 		listener.Close()
 		logger.Stop()
@@ -81,8 +80,7 @@ func (s *Server) ConnsCountAdd(delta int32) (int32, error) {
 	defer s.connsMu.Unlock() // Ensure mutex is unlocked when function returns.
 	count := s.connsCount
 
-	// BONUS: Handle unlimited connections; MaxConnections < 0.
-	if delta > 0 && count >= s.configs.MaxConnections {
+	if delta > 0 && s.configs.MaxConnections > 0 && count >= s.configs.MaxConnections {
 		return count, errors.New("max connections reached. Try again later")
 	}
 
