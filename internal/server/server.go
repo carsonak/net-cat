@@ -253,3 +253,24 @@ func (s *Server) welcomeChatter(conn net.Conn, scanner *bufio.Scanner) (name str
 
 	return name
 }
+
+func (s *Server) ListChatRooms() []string {
+	var chatRoomNames []string
+	s.roomsMu.RLock()
+	for _, chatRoom := range s.chatRooms {
+		chatRoomNames = append(chatRoomNames, chatRoom.Name())
+	}
+	s.roomsMu.RUnlock()
+	return chatRoomNames
+}
+
+func (s *Server) GetChatRoom(name string) *ChatRoom {
+	s.roomsMu.RLock()
+	roomPtr, exists := s.chatRooms["jokers"]
+	if exists {
+		return nil
+	}
+	s.roomsMu.RUnlock()
+
+	return roomPtr
+}

@@ -134,20 +134,3 @@ func (cr *ChatRoom) stop(s *Server) {
 	delete(s.chatRooms, cr.name)
 	s.roomsMu.Unlock()
 }
-
-func (r *ChatRoom) AnnounceExcept(except *Client, text string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	for cl := range r.chatters {
-		if cl == except {
-			continue
-		}
-		// non-blocking send to avoid blocking the room loop if a client is slow
-		select {
-		case cl.Receive <- text:
-		default:
-			// drop if client's buffer is full
-		}
-	}
-}
