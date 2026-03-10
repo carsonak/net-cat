@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +15,40 @@ import (
 
 	"net-cat/internal/server"
 )
+
+// ── Bonus helpers ─────────────────────────────────────────────────────────────
+
+// matchesLogFormat reports whether line conforms to the server LogFormat output:
+//
+//	[YYYY-MM-DD HH:MM:SS][sender][room]:message
+//
+// Uses time.Parse so that only the allowed packages are used.
+func matchesLogFormat(line string) bool {
+	if !strings.HasPrefix(line, "[") {
+		return false
+	}
+	end := strings.Index(line, "]")
+	if end < 1 {
+		return false
+	}
+	if _, err := time.Parse("2006-01-02 15:04:05", line[1:end]); err != nil {
+		return false
+	}
+	// Log format: [YYYY-MM-DD HH:MM:SS][sender][room]:message
+	rest := line[end+1:]
+	return strings.HasPrefix(rest, "[") && strings.Contains(rest, "]:")
+}
+
+// hasDoubleTimestamp detects garbled log lines where two entries were written
+// on the same line without a separating newline, which would produce two
+// '[20YY-...' timestamp openings on a single line.
+func hasDoubleTimestamp(line string) bool {
+	first := strings.Index(line, "[20")
+	if first < 0 {
+		return false
+	}
+	return strings.Contains(line[first+1:], "[20")
+}
 
 // ─────────────────────────────────────────────
 // B1. Configurable Connection Limits (bonus)
@@ -26,6 +59,7 @@ import (
 // ─────────────────────────────────────────────
 
 func TestConfigurableLimitEnforced(t *testing.T) {
+	t.Parallel()
 	const limit = 3
 	s := startTestServer(t, server.Config{MaxConnections: limit})
 
@@ -64,6 +98,7 @@ func TestConfigurableLimitEnforced(t *testing.T) {
 }
 
 func TestUnlimitedConnections(t *testing.T) {
+	t.Parallel()
 	// MaxConnections < 0 means unlimited.  We connect more clients than the
 	// default cap (10) to prove the limit is not applied.
 	const numClients = 12
@@ -92,6 +127,7 @@ func TestUnlimitedConnections(t *testing.T) {
 // ─────────────────────────────────────────────
 
 func TestNameChangeCommand(t *testing.T) {
+	t.Parallel()
 	prefix := string(server.CommandPrefix) // e.g. "~"
 	cmd := prefix + "name NewAlice"
 
@@ -164,6 +200,7 @@ func TestCommandPrefixConstant(t *testing.T) {
 }
 
 func TestNameChangeNotifiesOthers(t *testing.T) {
+	t.Parallel()
 	prefix := string(server.CommandPrefix)
 	s := startTestServer(t, server.Config{})
 
@@ -199,14 +236,8 @@ func TestNameChangeNotifiesOthers(t *testing.T) {
 // B3. Thread-Safe Logging to File (bonus)
 // ─────────────────────────────────────────────
 
-// messageREBonus is a local copy of the timestamp regex used to validate log
-// entries.  messageRE is defined in main_base_test.go and is accessible here
-// because both files belong to package main, but a package-level var cannot be
-// referenced across _test.go files in all toolchain versions, so we keep our
-// own compiled copy.
-var messageREBonus = regexp.MustCompile(`^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]\[.+\]:`)
-
 func TestConcurrentLoggingNonCorrupt(t *testing.T) {
+	t.Parallel()
 	logFile := t.TempDir() + "/chat.log"
 	s := startTestServer(t, server.Config{LogFile: logFile})
 
@@ -256,36 +287,170 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("could not read log file %s: %v", logFile, err)
 	}
-
 	content := string(data)
 	totalExpected := numSenders * msgsPerSender
 
-	// Count complete log entries; each must match the timestamp format.
+	// Count complete log entries; each must match the server LogFormat:
+	// [YYYY-MM-DD HH:MM:SS]:[sender]:[room]:[message]
 	lines := strings.Split(strings.TrimSpace(content), "\n")
-	var validLines, msgLines int
+	var validLines int
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if messageREBonus.MatchString(line) {
+		if line != "" && matchesLogFormat(line) {
 			validLines++
-		}
-		if strings.HasPrefix(line, "[") {
-			msgLines++
 		}
 	}
 
 	if validLines < totalExpected {
-		t.Errorf("log corruption suspected: expected at least %d valid entries, found %d (total non-empty lines: %d)",
-			totalExpected, validLines, msgLines)
+		t.Errorf("log corruption suspected: expected at least %d valid log entries, found %d;\nlog content:\n%s",
+			totalExpected, validLines, content)
 	}
 
-	// Ensure no garbled lines (a garbled line contains two timestamp markers).
-	doubleStamp := regexp.MustCompile(`\[\d{4}-\d{2}-\d{2}.*\[\d{4}-\d{2}-\d{2}`)
+	// Ensure no garbled lines (two timestamp markers on one line).
 	for _, line := range lines {
-		if doubleStamp.MatchString(line) {
+		if hasDoubleTimestamp(line) {
 			t.Errorf("garbled line detected (two timestamps on one line): %q", line)
 		}
 	}
+}
+
+// ─────────────────────────────────────────────
+// B4. Log file persistence (bonus)
+// Audit: "Does the server produce logs about Clients activities?"
+//        "Are the server logs saved into a file?"
+// ─────────────────────────────────────────────
+
+// TestLogFileCreated verifies that Config.LogFile causes the server to create
+// the log file on startup and that it exists after the server stops.
+func TestLogFileCreated(t *testing.T) {
+	t.Parallel()
+	logPath := t.TempDir() + "/server.log"
+
+	s := startTestServer(t, server.Config{LogFile: logPath})
+
+	// Connect a client and send one message to trigger at least one log write.
+	connA, rA := dialClient(t, listenAddr(s))
+	joinChat(t, connA, rA, "Alice")
+	connB, rB := dialClient(t, listenAddr(s))
+	joinChat(t, connB, rB, "Bob")
+	readUntilConn(t, connA, rA, "joined", testTimeout)
+
+	sendLine(t, connA, "log existence probe")
+	readUntilConn(t, connB, rB, "log existence probe", testTimeout)
+
+	time.Sleep(100 * time.Millisecond)
+	s.Stop()
+
+	if _, err := os.Stat(logPath); err != nil {
+		t.Errorf("log file %q was not created: %v", logPath, err)
+	}
+	_ = rA
+	_ = rB
+}
+
+// TestLogCapturesMessages verifies that user-sent messages appear in the log
+// file with a valid timestamp, confirming client activity is persisted.
+func TestLogCapturesMessages(t *testing.T) {
+	t.Parallel()
+	logPath := t.TempDir() + "/msgs.log"
+
+	s := startTestServer(t, server.Config{LogFile: logPath})
+
+	connA, rA := dialClient(t, listenAddr(s))
+	joinChat(t, connA, rA, "Alice")
+	connB, rB := dialClient(t, listenAddr(s))
+	joinChat(t, connB, rB, "Bob")
+	readUntilConn(t, connA, rA, "joined", testTimeout)
+
+	const payload = "unique-log-probe-9921"
+	sendLine(t, connA, payload)
+	readUntilConn(t, connB, rB, payload, testTimeout)
+
+	time.Sleep(100 * time.Millisecond)
+	s.Stop()
+
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("log file not found: %v", err)
+	}
+	content := string(data)
+
+	if !strings.Contains(content, payload) {
+		t.Errorf("payload %q not found in log file; log content:\n%s", payload, content)
+	}
+
+	// Each line that contains the payload must be a valid log entry.
+	for _, line := range strings.Split(strings.TrimSpace(content), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.Contains(line, payload) && !matchesLogFormat(line) {
+			t.Errorf("log line containing payload does not match expected log format;\n got: %q", line)
+		}
+	}
+	_ = rA
+	_ = rB
+}
+
+// ─────────────────────────────────────────────
+// B5. Multiple simultaneous group chats (bonus)
+// Audit: "Is the server capable of handling multiple separate group chats
+//        simultaneously?"
+//
+// This test documents the expected isolation behaviour.  It will pass only
+// once the server implements a room-selection mechanism (e.g. a ~room command
+// or a named-room URL scheme).  Until then it acts as a failing acceptance
+// criterion that clearly shows the feature is not yet implemented.
+// ─────────────────────────────────────────────
+
+// TestMultipleGroupChats verifies that two clients joined to different rooms
+// on the same server cannot see each other's messages.
+//
+// Room selection is attempted via the "~room <name>" command using the
+// server's CommandPrefix.  If the server does not recognise the command both
+// clients will remain in the default "general" room and the isolation
+// assertion will fail, correctly indicating the feature is unimplemented.
+func TestMultipleGroupChats(t *testing.T) {
+	t.Parallel()
+	prefix := string(server.CommandPrefix) // e.g. "~"
+
+	s := startTestServer(t, server.Config{})
+
+	// Client A joins room "alpha".
+	connA, rA := dialClient(t, listenAddr(s))
+	joinChat(t, connA, rA, "Alpha")
+	sendLine(t, connA, prefix+"room alpha")
+	time.Sleep(50 * time.Millisecond)
+
+	// Client B joins room "beta" – a different room.
+	connB, rB := dialClient(t, listenAddr(s))
+	joinChat(t, connB, rB, "Beta")
+	sendLine(t, connB, prefix+"room beta")
+	time.Sleep(50 * time.Millisecond)
+
+	// Drain any pending notifications before the isolation probe.
+	connA.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	connA.Read(make([]byte, 1024)) //nolint:errcheck
+	connA.SetDeadline(time.Time{})
+	connB.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	connB.Read(make([]byte, 1024)) //nolint:errcheck
+	connB.SetDeadline(time.Time{})
+
+	// Alpha sends a message; Beta must NOT receive it if rooms are isolated.
+	token := "alpha-room-secret-XYZ"
+	sendLine(t, connA, token)
+	time.Sleep(150 * time.Millisecond)
+
+	connB.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	buf := make([]byte, 512)
+	n, _ := connB.Read(buf)
+	connB.SetDeadline(time.Time{})
+
+	if strings.Contains(string(buf[:n]), token) {
+		t.Errorf(
+			"Beta received Alpha's message despite being in a different room;"+
+				" server does not isolate group chats (bonus feature not implemented); got: %q",
+			string(buf[:n]),
+		)
+	}
+	_ = rA
+	_ = rB
 }

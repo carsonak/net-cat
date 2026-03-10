@@ -9,7 +9,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -286,10 +285,48 @@ func TestNameHandling(t *testing.T) {
 
 // ── 4. Message format ─────────────────────────────────────────────────────────
 
-// messageRE matches [YYYY-MM-DD HH:MM:SS][name]:
-var messageRE = regexp.MustCompile(`^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]\[.+\]:`)
+// matchesMessageFormat reports whether line conforms to the required chat
+// message format: [YYYY-MM-DD HH:MM:SS][name]:
+// Uses time.Parse instead of regexp so that only the allowed packages are used.
+func matchesMessageFormat(line string) bool {
+	if !strings.HasPrefix(line, "[") {
+		return false
+	}
+	end := strings.Index(line, "]")
+	if end < 1 {
+		return false
+	}
+	if _, err := time.Parse("2006-01-02 15:04:05", line[1:end]); err != nil {
+		return false
+	}
+	rest := line[end+1:]
+	// After the timestamp must come [name]:
+	return strings.HasPrefix(rest, "[") && strings.Contains(rest, "]:")
+}
 
-// TestMessageFormat checks all message-format requirements in a single pass:
+// extractTimestamp parses the leading [YYYY-MM-DD HH:MM:SS] in line and
+// returns the parsed time.  ok is false when the prefix is absent or invalid.
+func extractTimestamp(line string) (ts time.Time, ok bool) {
+	if !strings.HasPrefix(line, "[") {
+		return
+	}
+	end := strings.Index(line, "]")
+	if end < 1 {
+		return
+	}
+	t, err := time.ParseInLocation("2006-01-02 15:04:05", line[1:end], time.Local)
+	if err != nil {
+		return
+	}
+	return t, true
+}
+
+// messageRE is kept as a named sentinel so callers can use strings.Contains on
+// the result of matchesMessageFormat instead of this variable directly.
+// It is retained only for compile-time documentation purposes.
+var _ = matchesMessageFormat // suppress "declared and not used" if inlined
+
+// ── 4. Message format ─────────────────────────────────────────────────────────
 // the timestamp+name regex, the exact sender name in brackets, and that the
 // timestamp is current (within ±5 s).
 func TestMessageFormat(t *testing.T) {
@@ -308,32 +345,25 @@ func TestMessageFormat(t *testing.T) {
 	got := readUntilConn(t, connA, rA, payload, testTimeout)
 	after := time.Now()
 
-	tsRE := regexp.MustCompile(`\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]`)
 	for _, line := range strings.Split(strings.TrimSpace(got), "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.Contains(line, payload) {
 			continue
 		}
-		if !messageRE.MatchString(line) {
+		if !matchesMessageFormat(line) {
 			t.Errorf("format wrong: %q", line)
 		}
 		if !strings.Contains(line, "[Bob]:") {
 			t.Errorf("sender name not in brackets: %q", line)
 		}
-		m := tsRE.FindStringSubmatch(line)
-		if len(m) < 2 {
-			t.Errorf("no timestamp in: %q", line)
-			return
-		}
-		ts, err := time.ParseInLocation("2006-01-02 15:04:05", m[1], time.Local)
-		if err != nil {
-			t.Errorf("bad timestamp %q: %v", m[1], err)
+		ts, ok := extractTimestamp(line)
+		if !ok {
+			t.Errorf("no valid timestamp in: %q", line)
 			return
 		}
 		const window = 5 * time.Second
 		if ts.Before(before.Add(-window)) || ts.After(after.Add(window)) {
-			t.Errorf("timestamp %s outside [%s, %s]",
-				ts.Format(time.RFC3339), before.Format(time.RFC3339), after.Format(time.RFC3339))
+			t.Errorf("timestamp %s outside expected window", ts.Format("2006-01-02 15:04:05"))
 		}
 		return
 	}
@@ -449,7 +479,7 @@ func TestChatHistoryDeliveredToNewClient(t *testing.T) {
 			continue
 		}
 		if strings.Contains(line, "first message") || strings.Contains(line, "second message") {
-			if !messageRE.MatchString(line) {
+			if !matchesMessageFormat(line) {
 				t.Errorf("history line format wrong: %q", line)
 			}
 		}
