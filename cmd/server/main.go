@@ -30,20 +30,13 @@ Examples:
 }
 
 func main() {
+	// program flags
 	args := os.Args[1:]
+
 	configs, err := utils.ParseArgs(args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		if configs.PrintHelp {
-			printHelp()
-		}
-
 		os.Exit(1)
-	}
-
-	if configs.PrintHelp {
-		printHelp()
-		return
 	}
 
 	s, err := server.NewServer(configs)

@@ -256,3 +256,56 @@ func (s *Server) welcomeChatter(conn net.Conn, scanner *bufio.Scanner) (name str
 
 	return name
 }
+
+func (s *Server) ListChatRooms() []string {
+	var chatRoomNames []string
+
+	s.roomsMu.RLock()
+	for _, chatRoom := range s.chatRooms {
+		chatRoomNames = append(chatRoomNames, chatRoom.Name())
+	}
+
+	s.roomsMu.RUnlock()
+	return chatRoomNames
+}
+
+func (s *Server) GetChatRoom(name string) *ChatRoom {
+	s.roomsMu.RLock()
+	defer s.roomsMu.RUnlock()
+
+	if s.chatRooms == nil {
+		return nil
+	}
+
+	if roomPtr, exists := s.chatRooms[name]; exists {
+		return roomPtr
+	}
+
+	return nil
+}
+
+func (s *Server) CreateChatRoom(name string) (*ChatRoom, error) {
+	s.roomsMu.Lock()
+	defer s.roomsMu.Unlock()
+	if s.chatRooms == nil {
+		s.chatRooms = make(map[string]*ChatRoom)
+	}
+
+	if r, ok := s.chatRooms[name]; ok {
+		return r, nil
+	}
+
+	room, err := NewChatRoom(name, s.logger)
+	if err != nil {
+		return nil, err
+	}
+
+	s.chatRooms[name] = room
+	s.roomsWg.Add(1)
+	go func() {
+		defer s.roomsWg.Done()
+		room.Run(s)
+	}()
+
+	return room, nil
+}

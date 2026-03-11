@@ -111,9 +111,6 @@ func (cr *ChatRoom) Run(s *Server) {
 // channel in one step.
 func (cr *ChatRoom) dropClient(toDrop *Client) {
 	delete(cr.chatters, toDrop)
-	// Closing Receive is the signal that causes WriteMessages to return.
-	// https://go.dev/tour/concurrency/4
-	close(toDrop.Receive)
 	leaveMsg := fmt.Sprintf("%s has left our chat", toDrop.name)
 
 	cr.Broadcast <- NewSystemMessage(leaveMsg, toDrop.Name(), cr.name)
@@ -122,10 +119,6 @@ func (cr *ChatRoom) dropClient(toDrop *Client) {
 // stop runs after the event loop exits and ensures no goroutines are
 // left blocked on a Receive channel.
 func (cr *ChatRoom) stop(s *Server) {
-	for client := range cr.chatters {
-		close(client.Receive)
-	}
-
 	cr.chatters = nil
 	s.roomsMu.Lock()
 	delete(s.chatRooms, cr.name)
