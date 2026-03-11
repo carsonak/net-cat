@@ -45,6 +45,7 @@ func NewSystemMessage(text string, sender string, roomName string) *Message {
 // System notifications: `[YYYY-MM-DD HH:MM:SS][System]: text`
 func (m *Message) ChatFormat() string {
 	sender := m.Sender
+
 	if m.IsNotification {
 		sender = "System"
 		m.message = " " + m.message
@@ -52,6 +53,7 @@ func (m *Message) ChatFormat() string {
 
 	formattedTimeStamp := m.timeStamp.Format("2006-01-02 15:04:05")
 	formattedChat := fmt.Sprintf("[%s][%s]:%s", formattedTimeStamp, sender, m.message)
+
 	return formattedChat
 }
 
@@ -61,6 +63,7 @@ func (m *Message) ChatFormat() string {
 // System notifications:	`[YYYY-MM-DD HH:MM:SS][System][roomName]: text`
 func (m *Message) LogFormat() string {
 	sender := m.Sender
+
 	if m.IsNotification {
 		sender = "System"
 		m.message = " " + m.message
@@ -68,5 +71,6 @@ func (m *Message) LogFormat() string {
 
 	formattedTimeStamp := m.timeStamp.Format("2006-01-02 15:04:05")
 	formattedLog := fmt.Sprintf("[%s][%s][%s]:%s", formattedTimeStamp, sender, m.roomName, m.message)
+
 	return formattedLog
 }
