@@ -90,7 +90,10 @@ func readUntilConn(t *testing.T, conn net.Conn, r *bufio.Reader, substr string, 
 
 	for time.Now().Before(deadline) {
 		iter := time.Now().Add(25 * time.Millisecond)
+<<<<<<< HEAD
 
+=======
+>>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 		if iter.After(deadline) {
 			iter = deadline
 		}
@@ -183,7 +186,10 @@ func TestParseArgs(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := utils.ParseArgs(tc.args)
+<<<<<<< HEAD
 
+=======
+>>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 			if tc.wantErr != "" {
 				if err == nil || err.Error() != tc.wantErr {
 					t.Fatalf("error: got %v, want %q", err, tc.wantErr)
@@ -358,7 +364,6 @@ func extractTimestamp(line string) (ts time.Time, ok bool) {
 	if err != nil {
 		return
 	}
-
 	return t, true
 }
 
@@ -394,7 +399,6 @@ func TestMessageFormat(t *testing.T) {
 		if !strings.Contains(line, payload) {
 			continue
 		}
-
 		if !matchesMessageFormat(line) {
 			t.Errorf("format wrong: %q", line)
 		}
@@ -865,7 +869,10 @@ func TestServerStopIsClean(t *testing.T) {
 	}
 
 	go s.Run()
+<<<<<<< HEAD
 
+=======
+>>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	time.Sleep(20 * time.Millisecond)
 
 	conn, err := net.DialTimeout("tcp", listenAddr(s), testTimeout)

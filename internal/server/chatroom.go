@@ -120,6 +120,13 @@ func (cr *ChatRoom) dropClient(toDrop *Client) {
 // stop runs after the event loop exits and ensures no goroutines are
 // left blocked on a Receive channel.
 func (cr *ChatRoom) stop(s *Server) {
+<<<<<<< HEAD
+=======
+	for client := range cr.chatters {
+		close(client.Receive)
+	}
+
+>>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	cr.chatters = nil
 	s.roomsMu.Lock()
 	delete(s.chatRooms, cr.name)
