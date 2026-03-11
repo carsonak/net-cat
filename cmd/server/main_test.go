@@ -39,6 +39,7 @@ func matchesLogFormat(line string) bool {
 	}
 	// Log format: [YYYY-MM-DD HH:MM:SS][sender][room]:message
 	rest := line[end+1:]
+
 	return strings.HasPrefix(rest, "[") && strings.Contains(rest, "]:")
 }
 
@@ -315,6 +316,7 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("could not read log file %s: %v", logFile, err)
 	}
+
 	content := string(data)
 	totalExpected := numSenders * msgsPerSender
 
@@ -322,10 +324,7 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 	// [YYYY-MM-DD HH:MM:SS]:[sender]:[room]:[message]
 	lines := strings.Split(strings.TrimSpace(content), "\n")
 	var validLines int
-<<<<<<< HEAD
 
-=======
->>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line != "" && matchesLogFormat(line) {
@@ -362,15 +361,10 @@ func TestLogFileCreated(t *testing.T) {
 
 	// Connect a client and send one message to trigger at least one log write.
 	connA, rA := dialClient(t, listenAddr(s))
-<<<<<<< HEAD
 
 	joinChat(t, connA, rA, "Alice")
 	connB, rB := dialClient(t, listenAddr(s))
 
-=======
-	joinChat(t, connA, rA, "Alice")
-	connB, rB := dialClient(t, listenAddr(s))
->>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	joinChat(t, connB, rB, "Bob")
 	readUntilConn(t, connA, rA, "joined", testTimeout)
 
@@ -383,10 +377,7 @@ func TestLogFileCreated(t *testing.T) {
 	if _, err := os.Stat(logPath); err != nil {
 		t.Errorf("log file %q was not created: %v", logPath, err)
 	}
-<<<<<<< HEAD
 
-=======
->>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	_ = rA
 	_ = rB
 }
@@ -400,23 +391,15 @@ func TestLogCapturesMessages(t *testing.T) {
 	s := startTestServer(t, server.Config{LogFile: logPath})
 
 	connA, rA := dialClient(t, listenAddr(s))
-<<<<<<< HEAD
 
 	joinChat(t, connA, rA, "Alice")
 	connB, rB := dialClient(t, listenAddr(s))
 
-=======
-	joinChat(t, connA, rA, "Alice")
-	connB, rB := dialClient(t, listenAddr(s))
->>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	joinChat(t, connB, rB, "Bob")
 	readUntilConn(t, connA, rA, "joined", testTimeout)
 
 	const payload = "unique-log-probe-9921"
-<<<<<<< HEAD
 
-=======
->>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	sendLine(t, connA, payload)
 	readUntilConn(t, connB, rB, payload, testTimeout)
 
@@ -427,10 +410,7 @@ func TestLogCapturesMessages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("log file not found: %v", err)
 	}
-<<<<<<< HEAD
 
-=======
->>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	content := string(data)
 
 	if !strings.Contains(content, payload) {
@@ -444,10 +424,7 @@ func TestLogCapturesMessages(t *testing.T) {
 			t.Errorf("log line containing payload does not match expected log format;\n got: %q", line)
 		}
 	}
-<<<<<<< HEAD
 
-=======
->>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	_ = rA
 	_ = rB
 }
@@ -478,22 +455,16 @@ func TestMultipleGroupChats(t *testing.T) {
 
 	// Client A joins room "alpha".
 	connA, rA := dialClient(t, listenAddr(s))
-<<<<<<< HEAD
 
-=======
->>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	joinChat(t, connA, rA, "Alpha")
-	sendLine(t, connA, prefix+"room alpha")
+	sendLine(t, connA, prefix+"join alpha")
 	time.Sleep(10 * time.Millisecond)
 
 	// Client B joins room "beta" – a different room.
 	connB, rB := dialClient(t, listenAddr(s))
-<<<<<<< HEAD
 
-=======
->>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	joinChat(t, connB, rB, "Beta")
-	sendLine(t, connB, prefix+"room beta")
+	sendLine(t, connB, prefix+"join beta")
 	time.Sleep(10 * time.Millisecond)
 
 	// Drain any pending notifications before the isolation probe.
@@ -506,20 +477,14 @@ func TestMultipleGroupChats(t *testing.T) {
 
 	// Alpha sends a message; Beta must NOT receive it if rooms are isolated.
 	token := "alpha-room-secret-XYZ"
-<<<<<<< HEAD
 
-=======
->>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	sendLine(t, connA, token)
 	time.Sleep(50 * time.Millisecond)
 
 	connB.SetDeadline(time.Now().Add(50 * time.Millisecond))
 	buf := make([]byte, 512)
 	n, _ := connB.Read(buf)
-<<<<<<< HEAD
 
-=======
->>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	connB.SetDeadline(time.Time{})
 
 	if strings.Contains(string(buf[:n]), token) {
@@ -529,10 +494,7 @@ func TestMultipleGroupChats(t *testing.T) {
 			string(buf[:n]),
 		)
 	}
-<<<<<<< HEAD
 
-=======
->>>>>>> 65e4aea90a2d394a12cdc673b8afe01beff9f9eb
 	_ = rA
 	_ = rB
 }
