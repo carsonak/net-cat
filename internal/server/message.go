@@ -12,12 +12,12 @@ type Message struct {
 	timeStamp time.Time // timeStamp is the wall-clock time when the message was created.
 	roomName  string    // roomName is the name of the room the message sender belongs to.
 
-	Sender         string // Sender is the name of the sender of the message.
-	IsNotification bool   // FromSystem indicates message is an event triggered by `Sender`.
+	Sender         *Client // Sender is the name of the sender of the message.
+	IsNotification bool    // FromSystem indicates message is an event triggered by `Sender`.
 }
 
 // NewMessage initialises a normal message.
-func NewMessage(text string, sender string, roomName string) *Message {
+func NewMessage(text string, sender *Client, roomName string) *Message {
 	return &Message{
 		message:   text,
 		timeStamp: time.Now(),
@@ -27,7 +27,7 @@ func NewMessage(text string, sender string, roomName string) *Message {
 }
 
 // NewSystemMessage initialises a system notification.
-func NewSystemMessage(text string, sender string, roomName string) *Message {
+func NewSystemMessage(text string, sender *Client, roomName string) *Message {
 	return &Message{
 		message:        text,
 		timeStamp:      time.Now(),
@@ -44,7 +44,7 @@ func NewSystemMessage(text string, sender string, roomName string) *Message {
 // System messages have the sender part is replaced with the string "System".
 // System notifications: `[YYYY-MM-DD HH:MM:SS][System]: text`
 func (m *Message) ChatFormat() string {
-	sender := m.Sender
+	sender := m.Sender.Name()
 
 	if m.IsNotification {
 		sender = "System"
@@ -62,7 +62,7 @@ func (m *Message) ChatFormat() string {
 // User message format:		`[YYYY-MM-DD HH:MM:SS][sender.name][roomName]:text`
 // System notifications:	`[YYYY-MM-DD HH:MM:SS][System][roomName]: text`
 func (m *Message) LogFormat() string {
-	sender := m.Sender
+	sender := m.Sender.Name()
 
 	if m.IsNotification {
 		sender = "System"

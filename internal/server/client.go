@@ -81,7 +81,7 @@ func (c *Client) ReadMessages(server *Server) {
 			continue
 		}
 
-		c.room.Broadcast <- NewMessage(text, c.Name(), c.room.Name())
+		c.room.Broadcast <- NewMessage(text, c, c.room.Name())
 	}
 
 	if err := c.scanner.Err(); err != nil && err != io.EOF {
@@ -142,7 +142,8 @@ func (c *Client) handleCommand(cmd string, s *Server) {
 	switch fields[0] {
 	case "name":
 		if len(fields) < 2 {
-			c.Receive <- "Usage: ~name <newname>"
+			message := NewSystemMessage("Usage: ~name <newname>", c, c.room.Name())
+			c.Receive <- message.ChatFormat()
 			return
 		}
 
@@ -156,7 +157,7 @@ func (c *Client) handleCommand(cmd string, s *Server) {
 		// Tell the client who changed their name.
 		c.Receive <- fmt.Sprintf("You are now known as %q", newName)
 		// Announce	 to everyone else in the room (but not the client itself).
-		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%q is now known as %q", oldName, newName), c.name, c.room.Name())
+		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%q is now known as %q", oldName, newName), c, c.room.Name())
 
 	case "join":
 		if len(fields) != 2 {
@@ -166,7 +167,7 @@ func (c *Client) handleCommand(cmd string, s *Server) {
 
 		newRoomName := strings.TrimSpace(fields[1])
 
-		// Try to fund existing room on a server , otheerwise create a new one.
+		// Try to find existing room on a server , otherwise create a new one.
 		target := s.GetChatRoom(newRoomName)
 
 		if target == nil {
@@ -195,7 +196,7 @@ func (c *Client) handleCommand(cmd string, s *Server) {
 		// Tell the client they have joined the new room.
 		c.Receive <- fmt.Sprintf("You have joined room %q", target.Name())
 		// notify the current room (or the client) that the user requested a join.
-		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%q wants to join room %q", c.Name(), newRoomName), c.name, c.room.Name())
+		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%q wants to join room %q", c.Name(), newRoomName), c, c.room.Name())
 		return
 
 	case "chatters":
@@ -224,6 +225,6 @@ func (c *Client) handleCommand(cmd string, s *Server) {
 		c.Receive <- "Commands: ~name <newName>, ~join <roomName>, ~chatters, ~rooms, ~help"
 
 	default:
-		c.room.Broadcast <- NewMessage(cmd, c.Name(), c.room.Name())
+		c.room.Broadcast <- NewMessage(cmd, c, c.room.Name())
 	}
 }

@@ -31,7 +31,7 @@ type ChatRoom struct {
 	Broadcast  chan *Message // Clients send their outgoing messages here.
 }
 
-// NewChatRoom allocates a ChatRoom with all channels initialised.
+// NewChatRoom allocates a ChatRoom with all channels initialized.
 func NewChatRoom(name string, logger *Logger) (*ChatRoom, error) {
 	name = strings.TrimSpace(name)
 	if len(name) < 1 {
@@ -77,7 +77,7 @@ func (cr *ChatRoom) Run(s *Server) {
 			// broadcast client has joined
 			joinMsg := fmt.Sprintf("%s has joined our chat", newClient.Name())
 
-			cr.Broadcast <- NewSystemMessage(joinMsg, newClient.Name(), cr.name)
+			cr.Broadcast <- NewSystemMessage(joinMsg, newClient, cr.name)
 		case toRemove := <-cr.Unregister:
 			if _, exists := cr.chatters[toRemove]; !exists {
 				continue
@@ -85,7 +85,7 @@ func (cr *ChatRoom) Run(s *Server) {
 
 			cr.dropClient(toRemove)
 		case newMessage := <-cr.Broadcast:
-			// ignore empty messsages
+			// ignore empty messages
 			if strings.TrimSpace(newMessage.message) == "" {
 				continue
 			}
@@ -99,7 +99,8 @@ func (cr *ChatRoom) Run(s *Server) {
 
 			// broadcast message to everyone else except sender
 			for client := range cr.chatters {
-				if client.Name() != newMessage.Sender {
+				// compare client pointers: newMessage.Sender is a *Client
+				if client != newMessage.Sender {
 					client.Receive <- chatMessage
 				}
 			}
@@ -113,7 +114,7 @@ func (cr *ChatRoom) dropClient(toDrop *Client) {
 	delete(cr.chatters, toDrop)
 	leaveMsg := fmt.Sprintf("%s has left our chat", toDrop.name)
 
-	cr.Broadcast <- NewSystemMessage(leaveMsg, toDrop.Name(), cr.name)
+	cr.Broadcast <- NewSystemMessage(leaveMsg, toDrop, cr.name)
 }
 
 // stop runs after the event loop exits and ensures no goroutines are
