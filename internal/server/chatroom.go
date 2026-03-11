@@ -25,7 +25,7 @@ type ChatRoom struct {
 	// done is used to ask the event loop to exit gracefully.
 	// Using a channel (rather than a boolean + mutex) means the Run() method
 	// can select on it alongside Register/Unregister/Broadcast without polling.
-	done chan empty
+	done chan struct{}
 
 	Register   chan *Client  // Server sends a new *Client here.
 	Unregister chan *Client  // Clients to be dropped are sent here first.
@@ -47,7 +47,7 @@ func NewChatRoom(name string, logger *Logger) (*ChatRoom, error) {
 		name:     name,
 		logger:   logger,
 		chatters: make(map[*Client]empty),
-		done:     make(chan empty),
+		done:     make(chan struct{}),
 
 		Register:   make(chan *Client, 64),
 		Unregister: make(chan *Client, 64),
@@ -77,6 +77,7 @@ func (cr *ChatRoom) Run(s *Server) {
 
 			// broadcast client has joined
 			joinMsg := fmt.Sprintf("%s has joined our chat", newClient.Name())
+
 			cr.Broadcast <- NewSystemMessage(joinMsg, newClient.Name(), cr.name)
 		case toRemove := <-cr.Unregister:
 			if _, exists := cr.chatters[toRemove]; !exists {
@@ -111,20 +112,14 @@ func (cr *ChatRoom) Run(s *Server) {
 // channel in one step.
 func (cr *ChatRoom) dropClient(toDrop *Client) {
 	delete(cr.chatters, toDrop)
-	// Closing Receive is the signal that causes WriteMessages to return.
-	// https://go.dev/tour/concurrency/4
-	close(toDrop.Receive)
 	leaveMsg := fmt.Sprintf("%s has left our chat", toDrop.name)
+
 	cr.Broadcast <- NewSystemMessage(leaveMsg, toDrop.Name(), cr.name)
 }
 
 // stop runs after the event loop exits and ensures no goroutines are
 // left blocked on a Receive channel.
 func (cr *ChatRoom) stop(s *Server) {
-	for client := range cr.chatters {
-		close(client.Receive)
-	}
-
 	cr.chatters = nil
 	s.roomsMu.Lock()
 	delete(s.chatRooms, cr.name)

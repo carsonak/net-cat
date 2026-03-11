@@ -100,6 +100,7 @@ func (s *Server) ConnsCountAdd(delta int32) (int32, error) {
 // Run starts all background goroutines and then listens for new connections.
 func (s *Server) Run() {
 	_, port, _ := net.SplitHostPort(s.Listener.Addr().String())
+
 	fmt.Fprintf(os.Stderr, "Listening on the port :%v\n", port)
 
 	// Start logger loop
@@ -115,6 +116,7 @@ func (s *Server) Run() {
 		s.roomsWg.Add(1)
 		go func() { defer s.roomsWg.Done(); room.Run(s) }()
 	}
+
 	s.roomsMu.RUnlock()
 
 	for {
@@ -159,6 +161,7 @@ func (s *Server) Stop() {
 			close(room.done) // signal room to terminate.
 		}
 	}
+
 	s.roomsMu.RUnlock()
 
 	// Wait for all chat rooms before closing the logger channel.
@@ -177,6 +180,7 @@ func (s *Server) Stop() {
 func (s *Server) handleConnection(conn net.Conn) {
 	scanner := bufio.NewScanner(conn)
 	name := s.welcomeChatter(conn, scanner)
+
 	if len(name) < 1 {
 		conn.Close()
 		s.ConnsCountAdd(-1)
@@ -185,6 +189,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	s.roomsMu.RLock()
 	generalRoom := s.chatRooms["general"]
+
 	s.roomsMu.RUnlock()
 	client, err := NewClient(conn, name, generalRoom, scanner)
 	if err != nil {
@@ -254,21 +259,53 @@ func (s *Server) welcomeChatter(conn net.Conn, scanner *bufio.Scanner) (name str
 
 func (s *Server) ListChatRooms() []string {
 	var chatRoomNames []string
+
 	s.roomsMu.RLock()
 	for _, chatRoom := range s.chatRooms {
 		chatRoomNames = append(chatRoomNames, chatRoom.Name())
 	}
+
 	s.roomsMu.RUnlock()
 	return chatRoomNames
 }
 
 func (s *Server) GetChatRoom(name string) *ChatRoom {
 	s.roomsMu.RLock()
-	roomPtr, exists := s.chatRooms["jokers"]
-	if exists {
+	defer s.roomsMu.RUnlock()
+
+	if s.chatRooms == nil {
 		return nil
 	}
-	s.roomsMu.RUnlock()
 
-	return roomPtr
+	if roomPtr, exists := s.chatRooms[name]; exists {
+		return roomPtr
+	}
+
+	return nil
+}
+
+func (s *Server) CreateChatRoom(name string) (*ChatRoom, error) {
+	s.roomsMu.Lock()
+	defer s.roomsMu.Unlock()
+	if s.chatRooms == nil {
+		s.chatRooms = make(map[string]*ChatRoom)
+	}
+
+	if r, ok := s.chatRooms[name]; ok {
+		return r, nil
+	}
+
+	room, err := NewChatRoom(name, s.logger)
+	if err != nil {
+		return nil, err
+	}
+
+	s.chatRooms[name] = room
+	s.roomsWg.Add(1)
+	go func() {
+		defer s.roomsWg.Done()
+		room.Run(s)
+	}()
+
+	return room, nil
 }
