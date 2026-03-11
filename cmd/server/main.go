@@ -25,6 +25,7 @@ Examples:
   %s 2525
   %s --logfile chat.log --max-connections 32 2525
 `
+
 	fmt.Fprintf(os.Stderr, helpMessage, os.Args[0], server.PortDefault, server.MaxClientsDefault, os.Args[0], os.Args[0], os.Args[0])
 }
 

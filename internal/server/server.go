@@ -100,6 +100,7 @@ func (s *Server) ConnsCountAdd(delta int32) (int32, error) {
 // Run starts all background goroutines and then listens for new connections.
 func (s *Server) Run() {
 	_, port, _ := net.SplitHostPort(s.Listener.Addr().String())
+
 	fmt.Fprintf(os.Stderr, "Listening on the port :%v\n", port)
 
 	// Start logger loop
@@ -115,6 +116,7 @@ func (s *Server) Run() {
 		s.roomsWg.Add(1)
 		go func() { defer s.roomsWg.Done(); room.Run(s) }()
 	}
+
 	s.roomsMu.RUnlock()
 
 	for {
@@ -159,6 +161,7 @@ func (s *Server) Stop() {
 			close(room.done) // signal room to terminate.
 		}
 	}
+
 	s.roomsMu.RUnlock()
 
 	// Wait for all chat rooms before closing the logger channel.
@@ -177,6 +180,7 @@ func (s *Server) Stop() {
 func (s *Server) handleConnection(conn net.Conn) {
 	scanner := bufio.NewScanner(conn)
 	name := s.welcomeChatter(conn, scanner)
+
 	if len(name) < 1 {
 		conn.Close()
 		s.ConnsCountAdd(-1)
@@ -185,6 +189,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	s.roomsMu.RLock()
 	generalRoom := s.chatRooms["general"]
+
 	s.roomsMu.RUnlock()
 	client, err := NewClient(conn, name, generalRoom, scanner)
 	if err != nil {

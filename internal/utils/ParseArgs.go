@@ -28,7 +28,7 @@ func ParseArgs(arguments []string) (server.Config, error) {
 		}
 
 		i++
-		if i >= len(arguments) || strings.HasPrefix(arguments[i], "-") {
+		if i >= len(arguments) || arguments[i] == "--" {
 			return "", fmt.Errorf("missing argument to option %q", opt)
 		}
 
@@ -60,6 +60,7 @@ func ParseArgs(arguments []string) (server.Config, error) {
 			}
 
 			maxConns, err := Atoi(numStr)
+
 			if (err != nil && strings.Contains(err.Error(), "overflow")) || maxConns < 0 {
 				maxConns = -1
 			} else if err != nil {
@@ -67,8 +68,10 @@ func ParseArgs(arguments []string) (server.Config, error) {
 			}
 
 			configs.MaxConnections = int32(maxConns)
-		} else {
+		} else if len(arg) > 0 {
 			return errorConfig, fmt.Errorf("unrecognised option: %q", arguments[i])
+		} else {
+			break
 		}
 	}
 

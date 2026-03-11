@@ -74,6 +74,7 @@ func (c *Client) ReadMessages(server *Server) {
 
 	for c.scanner.Scan() {
 		text := strings.TrimSpace(c.scanner.Text())
+
 		if len(text) < 1 {
 			continue
 		}

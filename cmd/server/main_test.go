@@ -27,15 +27,19 @@ func matchesLogFormat(line string) bool {
 	if !strings.HasPrefix(line, "[") {
 		return false
 	}
+
 	end := strings.Index(line, "]")
+
 	if end < 1 {
 		return false
 	}
+
 	if _, err := time.Parse("2006-01-02 15:04:05", line[1:end]); err != nil {
 		return false
 	}
 	// Log format: [YYYY-MM-DD HH:MM:SS][sender][room]:message
 	rest := line[end+1:]
+
 	return strings.HasPrefix(rest, "[") && strings.Contains(rest, "]:")
 }
 
@@ -44,9 +48,11 @@ func matchesLogFormat(line string) bool {
 // '[20YY-...' timestamp openings on a single line.
 func hasDoubleTimestamp(line string) bool {
 	first := strings.Index(line, "[20")
+
 	if first < 0 {
 		return false
 	}
+
 	return strings.Contains(line[first+1:], "[20")
 }
 
@@ -64,6 +70,7 @@ func TestConfigurableLimitEnforced(t *testing.T) {
 	s := startTestServer(t, server.Config{MaxConnections: limit})
 
 	var conns []net.Conn
+
 	t.Cleanup(func() {
 		for _, c := range conns {
 			c.Close()
@@ -72,6 +79,7 @@ func TestConfigurableLimitEnforced(t *testing.T) {
 
 	for i := range limit {
 		conn, r := dialClient(t, listenAddr(s))
+
 		joinChat(t, conn, r, fmt.Sprintf("u%d", i))
 		conns = append(conns, conn)
 	}
@@ -91,6 +99,7 @@ func TestConfigurableLimitEnforced(t *testing.T) {
 		extra.SetDeadline(time.Now().Add(100 * time.Millisecond))
 		io := make([]byte, 1)
 		_, closeErr := extra.Read(io)
+
 		if closeErr == nil {
 			t.Errorf("client %d was accepted; server should reject after limit %d", limit+1, limit)
 		}
@@ -105,6 +114,7 @@ func TestUnlimitedConnections(t *testing.T) {
 	s := startTestServer(t, server.Config{MaxConnections: -1})
 
 	var conns []net.Conn
+
 	t.Cleanup(func() {
 		for _, c := range conns {
 			c.Close()
@@ -114,9 +124,11 @@ func TestUnlimitedConnections(t *testing.T) {
 	for i := 0; i < numClients; i++ {
 		conn, r := dialClient(t, listenAddr(s))
 		got := readUntilConn(t, conn, r, server.NamePrompt, testTimeout)
+
 		if !strings.Contains(got, server.NamePrompt) {
 			t.Fatalf("client %d rejected (server prompt not received); unlimited mode broken", i)
 		}
+
 		sendLine(t, conn, fmt.Sprintf("guest%d", i))
 		conns = append(conns, conn)
 	}
@@ -134,9 +146,11 @@ func TestNameChangeCommand(t *testing.T) {
 	s := startTestServer(t, server.Config{})
 
 	connA, rA := dialClient(t, listenAddr(s))
+
 	joinChat(t, connA, rA, "Alice")
 
 	connB, rB := dialClient(t, listenAddr(s))
+
 	joinChat(t, connB, rB, "Bob")
 
 	// drain join notification
@@ -149,6 +163,7 @@ func TestNameChangeCommand(t *testing.T) {
 
 	// Bob must receive a notification about the name change
 	bobGot := readUntilConn(t, connB, rB, "NewAlice", testTimeout)
+
 	if !strings.Contains(bobGot, "NewAlice") {
 		t.Errorf("Bob did not see name-change notification; got: %q", bobGot)
 	}
@@ -156,6 +171,7 @@ func TestNameChangeCommand(t *testing.T) {
 	// After renaming, Alice's subsequent messages should carry the new name
 	sendLine(t, connA, "post-rename message")
 	bobMsg := readUntilConn(t, connB, rB, "post-rename message", testTimeout)
+
 	if !strings.Contains(bobMsg, "NewAlice") {
 		t.Errorf("Message after rename does not carry new name 'NewAlice'; got: %q", bobMsg)
 	}
@@ -177,13 +193,16 @@ func TestCommandPrefixConstant(t *testing.T) {
 
 	for _, tc := range cmds {
 		tc := tc
+
 		t.Run(tc.name, func(t *testing.T) {
 			s := startTestServer(t, server.Config{})
 
 			connA, rA := dialClient(t, listenAddr(s))
+
 			joinChat(t, connA, rA, "Alpha")
 
 			connB, rB := dialClient(t, listenAddr(s))
+
 			joinChat(t, connB, rB, "Beta")
 
 			readUntilConn(t, connA, rA, "Beta", testTimeout)
@@ -192,6 +211,7 @@ func TestCommandPrefixConstant(t *testing.T) {
 			sendLine(t, connA, tc.cmd)
 
 			got := readUntilConn(t, connB, rB, tc.newName, testTimeout)
+
 			if !strings.Contains(got, tc.newName) {
 				t.Errorf("Beta did not see rename notification %q; got: %q", tc.newName, got)
 			}
@@ -205,12 +225,15 @@ func TestNameChangeNotifiesOthers(t *testing.T) {
 	s := startTestServer(t, server.Config{})
 
 	connA, rA := dialClient(t, listenAddr(s))
+
 	joinChat(t, connA, rA, "Foo")
 
 	connB, rB := dialClient(t, listenAddr(s))
+
 	joinChat(t, connB, rB, "Bar")
 
 	connC, rC := dialClient(t, listenAddr(s))
+
 	joinChat(t, connC, rC, "Baz")
 
 	// drain join notifications
@@ -227,6 +250,7 @@ func TestNameChangeNotifiesOthers(t *testing.T) {
 	if !strings.Contains(barGot, "FooRenamed") {
 		t.Errorf("Bar did not receive rename notification; got: %q", barGot)
 	}
+
 	if !strings.Contains(bazGot, "FooRenamed") {
 		t.Errorf("Baz did not receive rename notification; got: %q", bazGot)
 	}
@@ -250,8 +274,10 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 		r    *bufio.Reader
 	}
 	clients := make([]client, numSenders)
+
 	for i := range clients {
 		conn, r := dialClient(t, listenAddr(s))
+
 		joinChat(t, conn, r, fmt.Sprintf("sender%d", i))
 		clients[i] = client{conn, r}
 	}
@@ -260,6 +286,7 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 
 	var wg sync.WaitGroup
+
 	for i, c := range clients {
 		wg.Add(1)
 		go func(id int, conn net.Conn) {
@@ -272,7 +299,9 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 	}
 
 	done := make(chan struct{})
+
 	go func() { wg.Wait(); close(done) }()
+
 	select {
 	case <-done:
 	case <-time.After(testTimeout * 2):
@@ -287,6 +316,7 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("could not read log file %s: %v", logFile, err)
 	}
+
 	content := string(data)
 	totalExpected := numSenders * msgsPerSender
 
@@ -294,6 +324,7 @@ func TestConcurrentLoggingNonCorrupt(t *testing.T) {
 	// [YYYY-MM-DD HH:MM:SS]:[sender]:[room]:[message]
 	lines := strings.Split(strings.TrimSpace(content), "\n")
 	var validLines int
+
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line != "" && matchesLogFormat(line) {
@@ -330,8 +361,10 @@ func TestLogFileCreated(t *testing.T) {
 
 	// Connect a client and send one message to trigger at least one log write.
 	connA, rA := dialClient(t, listenAddr(s))
+
 	joinChat(t, connA, rA, "Alice")
 	connB, rB := dialClient(t, listenAddr(s))
+
 	joinChat(t, connB, rB, "Bob")
 	readUntilConn(t, connA, rA, "joined", testTimeout)
 
@@ -344,6 +377,7 @@ func TestLogFileCreated(t *testing.T) {
 	if _, err := os.Stat(logPath); err != nil {
 		t.Errorf("log file %q was not created: %v", logPath, err)
 	}
+
 	_ = rA
 	_ = rB
 }
@@ -357,12 +391,15 @@ func TestLogCapturesMessages(t *testing.T) {
 	s := startTestServer(t, server.Config{LogFile: logPath})
 
 	connA, rA := dialClient(t, listenAddr(s))
+
 	joinChat(t, connA, rA, "Alice")
 	connB, rB := dialClient(t, listenAddr(s))
+
 	joinChat(t, connB, rB, "Bob")
 	readUntilConn(t, connA, rA, "joined", testTimeout)
 
 	const payload = "unique-log-probe-9921"
+
 	sendLine(t, connA, payload)
 	readUntilConn(t, connB, rB, payload, testTimeout)
 
@@ -373,6 +410,7 @@ func TestLogCapturesMessages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("log file not found: %v", err)
 	}
+
 	content := string(data)
 
 	if !strings.Contains(content, payload) {
@@ -386,6 +424,7 @@ func TestLogCapturesMessages(t *testing.T) {
 			t.Errorf("log line containing payload does not match expected log format;\n got: %q", line)
 		}
 	}
+
 	_ = rA
 	_ = rB
 }
@@ -416,12 +455,14 @@ func TestMultipleGroupChats(t *testing.T) {
 
 	// Client A joins room "alpha".
 	connA, rA := dialClient(t, listenAddr(s))
+
 	joinChat(t, connA, rA, "Alpha")
 	sendLine(t, connA, prefix+"room alpha")
 	time.Sleep(10 * time.Millisecond)
 
 	// Client B joins room "beta" – a different room.
 	connB, rB := dialClient(t, listenAddr(s))
+
 	joinChat(t, connB, rB, "Beta")
 	sendLine(t, connB, prefix+"room beta")
 	time.Sleep(10 * time.Millisecond)
@@ -436,12 +477,14 @@ func TestMultipleGroupChats(t *testing.T) {
 
 	// Alpha sends a message; Beta must NOT receive it if rooms are isolated.
 	token := "alpha-room-secret-XYZ"
+
 	sendLine(t, connA, token)
 	time.Sleep(50 * time.Millisecond)
 
 	connB.SetDeadline(time.Now().Add(50 * time.Millisecond))
 	buf := make([]byte, 512)
 	n, _ := connB.Read(buf)
+
 	connB.SetDeadline(time.Time{})
 
 	if strings.Contains(string(buf[:n]), token) {
@@ -451,6 +494,7 @@ func TestMultipleGroupChats(t *testing.T) {
 			string(buf[:n]),
 		)
 	}
+
 	_ = rA
 	_ = rB
 }
