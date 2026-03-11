@@ -79,6 +79,7 @@ func (c *Client) ReadMessages(server *Server) {
 		// and pass the trimmed command (without the prefix) to handleCommand.
 		if strings.HasPrefix(text, "~") {
 			cmd := strings.TrimSpace(text[1:])
+
 			c.handleCommand(cmd, server)
 			continue
 		}
@@ -136,49 +137,86 @@ func (c *Client) drop(server *Server) {
 //	Unknown commands should be broadcasted as normal messages to the ChatRoom.
 func (c *Client) handleCommand(cmd string, s *Server) {
 	fields := strings.Fields(cmd)
+
 	if len(fields) == 0 {
 		return
 	}
+
 	switch fields[0] {
 	case "name":
 		if len(fields) < 2 {
 			c.Receive <- "Usage: ~name <newname>"
 			return
 		}
+
 		newName := strings.TrimSpace(strings.Join(fields[1:], " "))
 		oldName := c.Name()
+
 		if err := c.SetName(newName); err != nil {
 			c.Receive <- "Invalid name: " + err.Error()
 			return
 		}
 		// Tell the client who changed their name.
-		c.Receive <- fmt.Sprintf("You are now known as %s", newName)
+		c.Receive <- fmt.Sprintf("You are now known as %q", newName)
 		// Announce	 to everyone else in the room (but not the client itself).
-		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%s is now known as %s", oldName, newName), c.name, c.room.Name())
+		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%q is now known as %q", oldName, newName), c.name, c.room.Name())
 
 	case "join":
 		if len(fields) != 2 {
 			c.Receive <- "Usage: ~join <roomName>"
 			return
 		}
+
 		newRoomName := strings.TrimSpace(fields[1])
 
-		// Currently we don't have server access here to perform a real room switch;
+		// Try to fund existing room on a server , otheerwise create a new one.
+		target := s.GetChatRoom(newRoomName)
+
+		if target == nil {
+			var err error
+
+			target, err = s.CreateChatRoom(newRoomName)
+			if err != nil {
+				c.Receive <- fmt.Sprintf("Error creating room %s: %v", newRoomName, err)
+				return
+			}
+		}
+
+		// If already in that room iform the client and return.
+		if c.room.Name() == target.Name() {
+			c.Receive <- fmt.Sprintf("You are already in room %q", target.Name())
+			return
+		}
+
+		// Unregister from the current room and join the target room
+		if c.room != nil {
+			c.room.Unregister <- c
+		}
+
+		target.Register <- c
+		c.room = target
+
+		// Tell the client they have joined the new room.
+		c.Receive <- fmt.Sprintf("You have joined room %q", target.Name())
 		// notify the current room (or the client) that the user requested a join.
-		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%s wants to join room %s", c.Name(), newRoomName), c.name, c.room.Name())
+		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%q wants to join room %q", c.Name(), newRoomName), c.name, c.room.Name())
+		return
 
 	case "chatters":
 		chattersMap := c.room.chatters
+
 		if len(chattersMap) == 0 {
 			c.Receive <- fmt.Sprintf("No one is here %s", c.room.Name())
 			return
 		}
 		// Convert map[*Client]struct{} to []string of client names for joining.
 		names := make([]string, 0, len(chattersMap))
+
 		for cl := range chattersMap {
 			names = append(names, cl.Name())
 		}
-		c.Receive <- fmt.Sprintf("Chatters in room %s: %s", c.room.Name(), strings.Join(names, ", "))
+
+		c.Receive <- fmt.Sprintf("Chatters in room %q: %q", c.room.Name(), names)
 
 	case "rooms":
 		chatRoomSlice := s.ListChatRooms()
