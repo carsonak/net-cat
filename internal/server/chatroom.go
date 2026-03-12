@@ -21,10 +21,10 @@ type ChatRoom struct {
 	// history is a flat slice of every ChatFormat()-ted message ever sent to
 	// this room.
 	history []string
-	// done is used to ask the event loop to exit gracefully.
+	// Done is used to ask the event loop to exit gracefully.
 	// Using a channel (rather than a boolean + mutex) means the Run() method
 	// can select on it alongside Register/Unregister/Broadcast without polling.
-	done chan empty
+	Done chan empty
 
 	Register   chan *Client  // Server sends a new *Client here.
 	Unregister chan *Client  // Clients to be dropped are sent here first.
@@ -46,7 +46,7 @@ func NewChatRoom(name string, logger *Logger) (*ChatRoom, error) {
 		name:     name,
 		logger:   logger,
 		chatters: make(map[*Client]empty),
-		done:     make(chan empty),
+		Done:     make(chan empty),
 
 		Register:   make(chan *Client, 64),
 		Unregister: make(chan *Client, 64),
@@ -57,16 +57,13 @@ func NewChatRoom(name string, logger *Logger) (*ChatRoom, error) {
 // Name returns the name of the ChatRoom.
 func (cr *ChatRoom) Name() string { return cr.name }
 
-// SetName updates the ChatRoom's name.
-func (cr *ChatRoom) SetName(newName string) { cr.name = strings.TrimSpace(newName) }
-
 // Run listens to the register, unregister and broadcast channels continuously.
 func (cr *ChatRoom) Run(s *Server) {
 	defer cr.stop(s)
 
 	for {
 		select {
-		case <-cr.done:
+		case <-cr.Done:
 			return // Room should close immediately, exit the loop.
 		case newClient := <-cr.Register:
 			cr.chatters[newClient] = empty{}
@@ -84,6 +81,9 @@ func (cr *ChatRoom) Run(s *Server) {
 			}
 
 			cr.dropClient(toRemove)
+			if len(cr.chatters) < 1 {
+				s.CloseChatRoom(cr)
+			}
 		case newMessage := <-cr.Broadcast:
 			// ignore empty messages
 			if strings.TrimSpace(newMessage.message) == "" {
@@ -121,7 +121,4 @@ func (cr *ChatRoom) dropClient(toDrop *Client) {
 // left blocked on a Receive channel.
 func (cr *ChatRoom) stop(s *Server) {
 	cr.chatters = nil
-	s.roomsMu.Lock()
-	delete(s.chatRooms, cr.name)
-	s.roomsMu.Unlock()
 }

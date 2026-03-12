@@ -57,7 +57,7 @@ func (c *Client) Name() string { return c.name }
 func (c *Client) SetName(newName string) error {
 	newName = strings.TrimSpace(newName)
 	if len(newName) < 1 {
-		return errors.New("Name cannot be empty")
+		return errors.New("name cannot be empty")
 	}
 
 	c.name = newName
@@ -74,10 +74,8 @@ func (c *Client) ReadMessages(server *Server) {
 
 	for c.scanner.Scan() {
 		text := c.scanner.Text()
-		if strings.HasPrefix(text, "~") {
-			cmd := strings.TrimSpace(text[1:])
 
-			c.handleCommand(cmd, server)
+		if strings.HasPrefix(text, "~") && c.handleCommand(text, server) {
 			continue
 		}
 
@@ -122,117 +120,106 @@ func (c *Client) drop(server *Server) {
 
 // BONUS
 
-// handleCommand interprets an in-chat command (the CommandPrefix rune has
-// already been stripped by ReadMessages).
+// handleCommand parses and executes an in-chat command.
 //
-// Commands:
-// "name <newname>", lets a client change their display name at runtime.
-// "join <roomName>", lets a client switch to a different room on the server.
-// "chatters", lists all the chatters in the current ChatRoom.
-// "rooms", lists all the ChatRooms available in the server.
+// Command list:
+// ~chatters           list all the chatters in the current room.
+// ~help, ~commands    print list of available commands and their purpose.
+// ~join <roomName>    join the chat room named by <roomName>.
+// ~name <newName>     change your name to whatever you replace <newName> with.
+// ~rooms              list all the rooms available in the server.
 //
-//	Unknown commands should be broadcasted as normal messages to the ChatRoom.
-func (c *Client) handleCommand(cmd string, s *Server) {
+//	Returns true on success, false otherwise.
+func (c *Client) handleCommand(cmd string, s *Server) bool {
+	if !strings.HasPrefix(cmd, "~") {
+		return false
+	}
+
+	cmd = cmd[1:]
 	fields := strings.Fields(cmd)
 
 	if len(fields) == 0 {
-		return
+		return false
+	}
+
+	echoToClient := func(text string) {
+		c.Receive <- NewSystemMessage(text, c, c.room.Name()).ChatFormat()
 	}
 
 	switch fields[0] {
 	case "name":
 		if len(fields) < 2 {
-			message := NewSystemMessage("Usage: ~name <newname>", c, c.room.Name())
-			c.Receive <- message.ChatFormat()
-			return
+			echoToClient("Usage: ~name <newname>")
+			return false
 		}
 
 		newName := strings.TrimSpace(strings.Join(fields[1:], " "))
 		oldName := c.Name()
 
 		if err := c.SetName(newName); err != nil {
-			message := NewSystemMessage("Invalid name: "+err.Error(), c, c.room.Name())
-			c.Receive <- message.ChatFormat()
-			return
+			echoToClient("Invalid name: " + err.Error())
+			return false
 		}
-		// Tell the client who changed their name.
-		message := NewSystemMessage(fmt.Sprintf("You are now known as %q", newName), c, c.room.Name())
-		c.Receive <- message.ChatFormat()
-		// Announce	 to everyone else in the room (but not the client itself).
-		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%q is now known as %q", oldName, newName), c, c.room.Name())
 
+		echoToClient(fmt.Sprintf("You are now known as %q", newName))
+		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%q is now known as %q", oldName, newName), c, c.room.Name())
 	case "join":
 		if len(fields) != 2 {
-			message := NewSystemMessage("Usage: ~join <roomName>", c, c.room.Name())
-			c.Receive <- message.ChatFormat()
-			return
+			echoToClient("Usage: ~join <roomName>")
+			return false
 		}
 
 		newRoomName := strings.TrimSpace(fields[1])
-
-		// Try to find existing room on a server , otherwise create a new one.
-		target := s.GetChatRoom(newRoomName)
-
-		if target == nil {
-			var err error
-
-			target, err = s.CreateChatRoom(newRoomName)
-			if err != nil {
-				message := NewSystemMessage(fmt.Sprintf("Error creating room %s: %v", newRoomName, err), c, c.room.Name())
-				c.Receive <- message.ChatFormat()
-				return
-			}
+		target, err := s.GetChatRoom(newRoomName)
+		if err != nil {
+			echoToClient(fmt.Sprintf("Error creating room %q: %v", newRoomName, err))
+			return false
 		}
 
 		if c.room.Name() == target.Name() {
-			message := NewSystemMessage(fmt.Sprintf("You are already in room %q", target.Name()), c, c.room.Name())
-			c.Receive <- message.ChatFormat()
-			return
+			echoToClient(fmt.Sprintf("You are already in room %q", target.Name()))
+			return false
 		}
 
-		// Unregister from the current room and join the target room
 		if c.room != nil {
 			c.room.Unregister <- c
 		}
 
 		target.Register <- c
 		c.room = target
-
-		// Tell the client they have joined the new room.
-		message := NewSystemMessage(fmt.Sprintf("You have joined room %q", target.Name()), c, c.room.Name())
-		c.Receive <- message.ChatFormat()
-		// notify the current room (or the client) that the user requested a join.
+		echoToClient(fmt.Sprintf("You have joined room %q", target.Name()))
 		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%q wants to join room %q", c.Name(), newRoomName), c, c.room.Name())
-		return
-
 	case "chatters":
 		chattersMap := c.room.chatters
 
 		if len(chattersMap) == 0 {
-			message := NewSystemMessage(fmt.Sprintf("No one is here %s", c.room.Name()), c, c.room.Name())
-			c.Receive <- message.ChatFormat()
-			return
+			echoToClient(fmt.Sprintf("No one is here %s", c.room.Name()))
+			return false
 		}
+
 		// Convert map[*Client]struct{} to []string of client names for joining.
 		names := make([]string, 0, len(chattersMap))
 
 		for cl := range chattersMap {
 			names = append(names, cl.Name())
 		}
-		message := NewSystemMessage(fmt.Sprintf("Chatters in room %q: %q", c.room.Name(), names), c, c.room.Name())
-		c.Receive <- message.ChatFormat()
+
+		echoToClient(fmt.Sprintf("Chatters in room %q: %q", c.room.Name(), names))
 	case "rooms":
 		chatRoomSlice := s.ListChatRooms()
 
-		// Currently we don't have server access here to list real rooms; notify the client that the user requested a room list.
-		message := NewSystemMessage(fmt.Sprintf("Rooms Available %v", chatRoomSlice), c, c.room.Name())
-		c.Receive <- message.ChatFormat()
-
-	case "Help", "commands":
-		message := NewSystemMessage("Commands: ~name <newName>, ~join <roomName>, ~chatters, ~rooms, ~help", c, c.room.Name())
-		c.Receive <- message.ChatFormat()
-
+		echoToClient(fmt.Sprintf("Rooms Available %v", chatRoomSlice))
+	case "help", "commands":
+		commands := `List of commands:
+~chatters           list all the chatters in the current room.
+~help, ~commands    print list of available commands and their purpose.
+~join <roomName>    join the chat room named by <roomName>.
+~name <newName>     change your name to whatever you replace <newName> with.
+~rooms              list all the rooms available in the server.`
+		echoToClient(commands)
 	default:
-		c.room.Broadcast <- NewMessage(cmd, c, c.room.Name())
+		return false
 	}
+
+	return true
 }

@@ -31,8 +31,8 @@ type Server struct {
 	connsCount int32
 	// connsMu controls access to `connsCount` by multiple goroutines.
 	connsMu sync.Mutex
-	// done is used to broadcast the shutdown signal to the whole server.
-	done chan struct{}
+	// Done is used to broadcast the shutdown signal to the whole server.
+	Done chan struct{}
 }
 
 // NewServer returns an initialised Server.
@@ -68,7 +68,7 @@ func NewServer(configs Config) (*Server, error) {
 		configs:   configs,
 		logger:    logger,
 		chatRooms: map[string]*ChatRoom{"general": generalChatRoom},
-		done:      make(chan struct{}),
+		Done:      make(chan struct{}),
 	}, nil
 }
 
@@ -123,7 +123,7 @@ func (s *Server) Run() {
 		conn, err := s.Accept()
 		if err != nil {
 			select {
-			case <-s.done:
+			case <-s.Done:
 				return // server has been stopped, listener has been closed, exit the loop.
 			default:
 				log.Println("Accept error:", err)
@@ -141,24 +141,77 @@ func (s *Server) Run() {
 	}
 }
 
+// ListChatRooms returns a slice of the names of all the chat rooms in the server.
+func (s *Server) ListChatRooms() []string {
+	var chatRoomNames []string
+
+	s.roomsMu.RLock()
+	for _, chatRoom := range s.chatRooms {
+		chatRoomNames = append(chatRoomNames, chatRoom.Name())
+	}
+
+	s.roomsMu.RUnlock()
+	return chatRoomNames
+}
+
+// GetChatRoom returns pointer from the list of chat rooms in the server if it exists,
+// otherwise creates the chat room and returns its pointer.
+func (s *Server) GetChatRoom(name string) (*ChatRoom, error) {
+	s.roomsMu.Lock()
+	defer s.roomsMu.Unlock()
+	if s.chatRooms == nil {
+		s.chatRooms = make(map[string]*ChatRoom)
+	}
+
+	if r, exists := s.chatRooms[name]; exists {
+		return r, nil
+	}
+
+	room, err := NewChatRoom(name, s.logger)
+	if err != nil {
+		return nil, err
+	}
+
+	s.chatRooms[name] = room
+	s.roomsWg.Add(1)
+	go func() {
+		defer s.roomsWg.Done()
+		room.Run(s)
+	}()
+
+	return room, nil
+}
+
+// CloseChatRoom signals a chat room to terminate.
+func (s *Server) CloseChatRoom(room *ChatRoom) {
+	select {
+	case <-room.Done: // room has already been closed.
+	default:
+		close(room.Done)
+	}
+
+	s.roomsMu.Lock()
+	delete(s.chatRooms, room.Name())
+	s.roomsMu.Unlock()
+}
+
 // Stop shuts the server down cleanly in a guaranteed order so no goroutine
 // reads from or writes to a channel after the channel has been closed.
 func (s *Server) Stop() {
 	select {
-	case <-s.done: // Check if the server is already stopped.
+	case <-s.Done: // Check if the server is already stopped.
 		return // A closed channel returns immediately.
 	default:
-		close(s.done)
+		close(s.Done)
 	}
 
 	s.Listener.Close()
 	s.roomsMu.RLock()
 	for _, room := range s.chatRooms {
 		select {
-		case <-room.done:
-			// room has already been terminated.
+		case <-room.Done: // room has already been closed.
 		default:
-			close(room.done) // signal room to terminate.
+			close(room.Done) // signal room to terminate.
 		}
 	}
 
@@ -208,7 +261,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	select {
 	case generalRoom.Register <- client:
-	case <-s.done: // Server is shutting down.
+	case <-s.Done: // Server is shutting down.
 		close(client.Receive)
 		conn.Close()
 		s.ConnsCountAdd(-1)
@@ -255,57 +308,4 @@ func (s *Server) welcomeChatter(conn net.Conn, scanner *bufio.Scanner) (name str
 	}
 
 	return name
-}
-
-func (s *Server) ListChatRooms() []string {
-	var chatRoomNames []string
-
-	s.roomsMu.RLock()
-	for _, chatRoom := range s.chatRooms {
-		chatRoomNames = append(chatRoomNames, chatRoom.Name())
-	}
-
-	s.roomsMu.RUnlock()
-	return chatRoomNames
-}
-
-func (s *Server) GetChatRoom(name string) *ChatRoom {
-	s.roomsMu.RLock()
-	defer s.roomsMu.RUnlock()
-
-	if s.chatRooms == nil {
-		return nil
-	}
-
-	if roomPtr, exists := s.chatRooms[name]; exists {
-		return roomPtr
-	}
-
-	return nil
-}
-
-func (s *Server) CreateChatRoom(name string) (*ChatRoom, error) {
-	s.roomsMu.Lock()
-	defer s.roomsMu.Unlock()
-	if s.chatRooms == nil {
-		s.chatRooms = make(map[string]*ChatRoom)
-	}
-
-	if r, ok := s.chatRooms[name]; ok {
-		return r, nil
-	}
-
-	room, err := NewChatRoom(name, s.logger)
-	if err != nil {
-		return nil, err
-	}
-
-	s.chatRooms[name] = room
-	s.roomsWg.Add(1)
-	go func() {
-		defer s.roomsWg.Done()
-		room.Run(s)
-	}()
-
-	return room, nil
 }
