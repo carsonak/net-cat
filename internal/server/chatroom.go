@@ -21,13 +21,13 @@ type ChatRoom struct {
 	// history is a flat slice of every ChatFormat()-ted message ever sent to
 	// this room.
 	history []string
-	// Done is used to ask the event loop to exit gracefully.
+	// Done is used to signal the event loop to exit gracefully.
 	// Using a channel (rather than a boolean + mutex) means the Run() method
 	// can select on it alongside Register/Unregister/Broadcast without polling.
 	Done chan empty
 
-	Register   chan *Client  // Server sends a new *Client here.
-	Unregister chan *Client  // Clients to be dropped are sent here first.
+	Register   chan *Client  // Server sends a new `*Client`s here.
+	Unregister chan *Client  // Clients leaving the room are sent here first.
 	Broadcast  chan *Message // Clients send their outgoing messages here.
 }
 

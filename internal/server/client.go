@@ -21,6 +21,8 @@ type Client struct {
 	// As ChatRoom is the sole sender on this channel, it should be the one to
 	// close the channel.  https://go.dev/tour/concurrency/4
 	Receive chan string
+	// Done signals the WriteMessages goroutine to return.
+	Done chan empty
 }
 
 // NewClient allocates a Client for an already-connected socket.
@@ -47,6 +49,7 @@ func NewClient(conn net.Conn, name string, room *ChatRoom, scanner *bufio.Scanne
 		// The channel is buffered so the ChatRoom's event loop is not blocked on a
 		// slow connection.
 		Receive: make(chan string, MaxClientBufferSize),
+		Done:    make(chan empty),
 	}, nil
 }
 
@@ -70,7 +73,7 @@ func (c *Client) String() string { return fmt.Sprintf("[%s->%v]", c.name, c.conn
 // ReadMessages is the inbound half of a Client's I/O pair.
 // It runs in its own goroutine and owns the connection's read side.
 func (c *Client) ReadMessages(server *Server) {
-	defer c.drop(server)
+	defer c.dropConnection(server)
 
 	for c.scanner.Scan() {
 		text := c.scanner.Text()
@@ -90,22 +93,28 @@ func (c *Client) ReadMessages(server *Server) {
 // WriteMessages is the outbound half of a client's I/O pair.
 // It runs in its own goroutine and owns the connection's write side.
 func (c *Client) WriteMessages() {
-	// BONUS: Implement a non-blocking channel that discards older messages in
-	// the queue if the channel fills up during unstable connection.
-
-	for message := range c.Receive {
-		if _, err := fmt.Fprintln(c.conn, message); err != nil {
-			log.Println("Error writing to connection", c, ":", err)
+	for {
+		select {
+		case <-c.Done: // Client is disconnecting from server
+			return
+		case message := <-c.Receive:
+			if _, err := fmt.Fprintln(c.conn, message); err != nil {
+				log.Println("Error writing to connection", c, ":", err)
+			}
 		}
 	}
 }
 
-// drop is called by ReadMessages when the it returns.
-// It performs a three-step tear-down in the correct order.
-func (c *Client) drop(server *Server) {
-	// Chat room should close the Receive channel.
-	// https://go.dev/tour/concurrency/4
+// dropConnection is called by ReadMessages when it returns. It performs a tear-down
+// of the connection to the server in the correct order.
+func (c *Client) dropConnection(server *Server) {
+	// The ChatRoom (sender) should handle closing of the c.Receive channel.
 	c.room.Unregister <- c
+	select {
+	case <-c.Done:
+	default:
+		close(c.Done)
+	}
 
 	if err := c.conn.Close(); err != nil {
 		log.Printf("Error while closing connection %v: %v\n", c, err)
