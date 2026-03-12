@@ -31,6 +31,20 @@ type ChatRoom struct {
 	Broadcast  chan *Message // Clients send their outgoing messages here.
 }
 
+// nonBlockingSend pushes `data` onto a channel, if the channel is blocked,
+// it pops the oldest item in the channel and retries this process until a
+// successful send.
+func nonBlockingSend[T any](to chan T, data T) {
+	for {
+		select {
+		case to <- data: // send is successful
+			return
+		default: // channel is full
+			<-to // pop oldest item
+		}
+	}
+}
+
 // NewChatRoom allocates a ChatRoom with all channels initialized.
 func NewChatRoom(name string, logger *Logger, maxChatters int) (*ChatRoom, error) {
 	name = strings.TrimSpace(name)
@@ -105,7 +119,7 @@ func (cr *ChatRoom) Run(s *Server) {
 			for client := range cr.chatters {
 				// compare client pointers: newMessage.Sender is a *Client
 				if client != newMessage.Sender {
-					client.Receive <- chatMessage
+					nonBlockingSend(client.Receive, chatMessage)
 				}
 			}
 		}

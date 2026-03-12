@@ -143,7 +143,7 @@ func (c *Client) handleCommand(cmd string, s *Server) bool {
 	}
 
 	echoToClient := func(text string) {
-		c.Receive <- NewSystemMessage(text, c, c.room.Name()).ChatFormat()
+		nonBlockingSend(c.Receive, NewSystemMessage(text, c, c.room.Name()).ChatFormat())
 	}
 
 	switch fields[0] {
