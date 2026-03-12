@@ -167,7 +167,7 @@ func (c *Client) handleCommand(cmd string, s *Server) bool {
 
 		if err := c.SetName(newName); err != nil {
 			echoToClient("Invalid name: " + err.Error())
-			return false
+			return true
 		}
 
 		echoToClient(fmt.Sprintf("You are now known as %q", newName))
@@ -182,12 +182,12 @@ func (c *Client) handleCommand(cmd string, s *Server) bool {
 		target, err := s.GetChatRoom(newRoomName)
 		if err != nil {
 			echoToClient(fmt.Sprintf("Error creating room %q: %v", newRoomName, err))
-			return false
+			return true
 		}
 
 		if c.room.Name() == target.Name() {
 			echoToClient(fmt.Sprintf("You are already in room %q", target.Name()))
-			return false
+			return true
 		}
 
 		if c.room != nil {
@@ -199,18 +199,17 @@ func (c *Client) handleCommand(cmd string, s *Server) bool {
 		echoToClient(fmt.Sprintf("You have joined room %q", target.Name()))
 		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%q wants to join room %q", c.Name(), newRoomName), c, c.room.Name())
 	case "chatters":
-		chattersMap := c.room.chatters
+		request := make(retChan[[]string])
 
-		if len(chattersMap) == 0 {
-			echoToClient(fmt.Sprintf("No one is here %s", c.room.Name()))
-			return false
-		}
+		c.room.ChattersListReq <- request
+		names := <-request
 
-		// Convert map[*Client]struct{} to []string of client names for joining.
-		names := make([]string, 0, len(chattersMap))
-
-		for cl := range chattersMap {
-			names = append(names, cl.Name())
+		if len(names) < 1 {
+			// UNCLEAR:
+			// Unless command is being used on a room the client is not currently in
+			// then there will always be atleast one person.
+			echoToClient(fmt.Sprintf("No one is here %q", c.room.Name()))
+			return true
 		}
 
 		echoToClient(fmt.Sprintf("Chatters in room %q: %q", c.room.Name(), names))

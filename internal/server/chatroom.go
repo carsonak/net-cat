@@ -10,6 +10,9 @@ import (
 // doesn't matter what the value is.
 type empty struct{}
 
+// retChan is a generic return channel.
+type retChan[T any] chan T
+
 // ChatRoom is a hub for conversations.
 // One goroutine runs the method Run() and all state changes go through
 // its channels so no extra locking is needed for chatters or history.
@@ -26,9 +29,10 @@ type ChatRoom struct {
 	// can select on it alongside Register/Unregister/Broadcast without polling.
 	Done chan empty
 
-	Register   chan *Client  // Server sends a new `*Client`s here.
-	Unregister chan *Client  // Clients leaving the room are sent here first.
-	Broadcast  chan *Message // Clients send their outgoing messages here.
+	ChattersListReq chan retChan[[]string]
+	Register        chan *Client  // Server sends a new `*Client`s here.
+	Unregister      chan *Client  // Clients leaving the room are sent here first.
+	Broadcast       chan *Message // Clients send their outgoing messages here.
 }
 
 // nonBlockingSend pushes `data` onto a channel, if the channel is blocked,
@@ -66,9 +70,10 @@ func NewChatRoom(name string, logger *Logger, maxChatters int) (*ChatRoom, error
 		chatters: make(map[*Client]empty),
 		Done:     make(chan empty),
 
-		Register:   make(chan *Client, maxChatters),
-		Unregister: make(chan *Client, maxChatters),
-		Broadcast:  make(chan *Message, MaxClientBufferSize*maxChatters),
+		Register:        make(chan *Client, maxChatters),
+		Unregister:      make(chan *Client, maxChatters),
+		ChattersListReq: make(chan retChan[[]string], maxChatters),
+		Broadcast:       make(chan *Message, MaxClientBufferSize*maxChatters),
 	}, nil
 }
 
@@ -122,6 +127,15 @@ func (cr *ChatRoom) Run(s *Server) {
 					nonBlockingSend(client.Receive, chatMessage)
 				}
 			}
+		case returnChannel := <-cr.ChattersListReq:
+			names := make([]string, 0, len(cr.chatters))
+
+			for chatter := range cr.chatters {
+				names = append(names, chatter.Name())
+			}
+
+			returnChannel <- names
+			close(returnChannel)
 		}
 	}
 }
