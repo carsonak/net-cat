@@ -12,7 +12,7 @@ const (
 	MaxBufferedClients = 1 << 12
 
 	// CommandPrefix is the special character used to start chat commands.
-	CommandPrefix  = '~'
+	CommandPrefix  = "~"
 	PortDefault    = "8989"
 	NamePrompt     = "[ENTER YOUR NAME]: "
 	WelcomeMessage = "Welcome to TCP-Chat!\n" +

@@ -78,7 +78,7 @@ func (c *Client) ReadMessages(server *Server) {
 	for c.scanner.Scan() {
 		text := c.scanner.Text()
 
-		if strings.HasPrefix(text, "~") && c.handleCommand(text, server) {
+		if strings.HasPrefix(text, CommandPrefix) && c.handleCommand(text, server) {
 			continue
 		}
 
@@ -140,7 +140,7 @@ func (c *Client) dropConnection(server *Server) {
 //
 //	Returns true on success, false otherwise.
 func (c *Client) handleCommand(cmd string, s *Server) bool {
-	if !strings.HasPrefix(cmd, "~") {
+	if !strings.HasPrefix(cmd, CommandPrefix) {
 		return false
 	}
 
@@ -158,7 +158,7 @@ func (c *Client) handleCommand(cmd string, s *Server) bool {
 	switch fields[0] {
 	case "name":
 		if len(fields) < 2 {
-			echoToClient("Usage: ~name <newname>")
+			echoToClient(fmt.Sprintf("Usage: %sname <newname>", CommandPrefix))
 			return false
 		}
 
@@ -174,7 +174,7 @@ func (c *Client) handleCommand(cmd string, s *Server) bool {
 		c.room.Broadcast <- NewSystemMessage(fmt.Sprintf("%q is now known as %q", oldName, newName), c, c.room.Name())
 	case "join":
 		if len(fields) != 2 {
-			echoToClient("Usage: ~join <roomName>")
+			echoToClient(fmt.Sprintf("Usage: %sjoin <roomName>", CommandPrefix))
 			return false
 		}
 
@@ -217,13 +217,13 @@ func (c *Client) handleCommand(cmd string, s *Server) bool {
 		chatRoomSlice := s.ListChatRooms()
 
 		echoToClient(fmt.Sprintf("Rooms Available %v", chatRoomSlice))
-	case "help", "commands":
-		commands := `List of commands:
-~chatters           list all the chatters in the current room.
-~help, ~commands    print list of available commands and their purpose.
-~join <roomName>    join the chat room named by <roomName>.
-~name <newName>     change your name to whatever you replace <newName> with.
-~rooms              list all the rooms available in the server.`
+	case "h", "help", "commands":
+		commands := fmt.Sprintf(`List of commands:
+%[1]schatters           list all the chatters in the current room.
+%[1]shelp, %[1]scommands    print list of available commands and their purpose.
+%[1]sjoin <roomName>    join the chat room named by <roomName>.
+%[1]sname <newName>     change your name to whatever you replace <newName> with.
+%[1]srooms              list all the rooms available in the server.`, CommandPrefix)
 		echoToClient(commands)
 	default:
 		return false
