@@ -67,7 +67,7 @@ func ParseArgs(arguments []string) (server.Config, error) {
 				return errorConfig, fmt.Errorf("invalid argument to 'max-connections': %w", err)
 			}
 
-			configs.MaxConnections = int32(maxConns)
+			configs.MaxConnections = maxConns
 		} else if len(arg) > 0 {
 			return errorConfig, fmt.Errorf("unrecognised option: %q", arguments[i])
 		} else {

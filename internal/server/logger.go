@@ -22,7 +22,7 @@ type Logger struct {
 }
 
 // NewLogger initialises a Logger that appends to filename.
-func NewLogger(filename string) (*Logger, error) {
+func NewLogger(filename string, maxChatters int) (*Logger, error) {
 	var file *os.File
 	writer := bufio.NewWriter(io.Discard)
 
@@ -37,11 +37,15 @@ func NewLogger(filename string) (*Logger, error) {
 		writer = bufio.NewWriter(file)
 	}
 
+	if maxChatters < 1 || maxChatters > MaxBufferedClients {
+		maxChatters = MaxBufferedClients
+	}
+
 	return &Logger{
 		file:   file,
 		writer: writer,
 
-		Logs: make(chan string, MaxBufferedMessages),
+		Logs: make(chan string, MaxClientBufferSize*maxChatters),
 	}, nil
 }
 

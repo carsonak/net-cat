@@ -28,7 +28,7 @@ type Server struct {
 	// loggerWg blocks Stop() until Logger.Run() goroutine returns.
 	loggerWg sync.WaitGroup
 	// connsCount tracks active connections in the server.
-	connsCount int32
+	connsCount int
 	// connsMu controls access to `connsCount` by multiple goroutines.
 	connsMu sync.Mutex
 	// Done is used to broadcast the shutdown signal to the whole server.
@@ -42,7 +42,7 @@ func NewServer(configs Config) (*Server, error) {
 	}
 
 	if configs.MaxConnections == 0 {
-		configs.MaxConnections = MaxClientsDefault
+		configs.MaxConnections = MaxConnectionsDefault
 	}
 
 	listener, err := net.Listen("tcp", ":"+configs.Port)
@@ -50,13 +50,13 @@ func NewServer(configs Config) (*Server, error) {
 		return nil, err
 	}
 
-	logger, err := NewLogger(configs.LogFile)
+	logger, err := NewLogger(configs.LogFile, configs.MaxConnections)
 	if err != nil {
 		listener.Close()
 		return nil, err
 	}
 
-	generalChatRoom, err := NewChatRoom("general", logger)
+	generalChatRoom, err := NewChatRoom("general", logger, configs.MaxConnections)
 	if err != nil {
 		listener.Close()
 		logger.Stop()
@@ -75,7 +75,7 @@ func NewServer(configs Config) (*Server, error) {
 // ConnsCountAdd adds `delta` (can be negative), if possible, to Server.connsCount
 // and returns its value.
 // This method is safe to be called by multiple goroutines.
-func (s *Server) ConnsCountAdd(delta int32) (int32, error) {
+func (s *Server) ConnsCountAdd(delta int) (int, error) {
 	s.connsMu.Lock()
 	defer s.connsMu.Unlock() // Ensure mutex is unlocked when function returns.
 	count := s.connsCount
@@ -167,7 +167,7 @@ func (s *Server) GetChatRoom(name string) (*ChatRoom, error) {
 		return r, nil
 	}
 
-	room, err := NewChatRoom(name, s.logger)
+	room, err := NewChatRoom(name, s.logger, s.configs.MaxConnections)
 	if err != nil {
 		return nil, err
 	}

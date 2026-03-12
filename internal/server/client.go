@@ -46,7 +46,7 @@ func NewClient(conn net.Conn, name string, room *ChatRoom, scanner *bufio.Scanne
 
 		// The channel is buffered so the ChatRoom's event loop is not blocked on a
 		// slow connection.
-		Receive: make(chan string, MaxBufferedMessages),
+		Receive: make(chan string, MaxClientBufferSize),
 	}, nil
 }
 

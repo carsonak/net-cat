@@ -14,5 +14,5 @@ type Config struct {
 	//   0 - use default (MaxClientsDefault = 10)
 	// > 0 - enforce that exact limit
 	// < 0 - unlimited ; for load-testing.
-	MaxConnections int32
+	MaxConnections int
 }

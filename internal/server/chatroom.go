@@ -32,7 +32,7 @@ type ChatRoom struct {
 }
 
 // NewChatRoom allocates a ChatRoom with all channels initialized.
-func NewChatRoom(name string, logger *Logger) (*ChatRoom, error) {
+func NewChatRoom(name string, logger *Logger, maxChatters int) (*ChatRoom, error) {
 	name = strings.TrimSpace(name)
 	if len(name) < 1 {
 		return nil, errors.New("name cannot be empty")
@@ -42,15 +42,19 @@ func NewChatRoom(name string, logger *Logger) (*ChatRoom, error) {
 		return nil, errors.New("Logger cannot be nil")
 	}
 
+	if maxChatters < 1 || maxChatters > MaxBufferedClients {
+		maxChatters = MaxBufferedClients
+	}
+
 	return &ChatRoom{
 		name:     name,
 		logger:   logger,
 		chatters: make(map[*Client]empty),
 		Done:     make(chan empty),
 
-		Register:   make(chan *Client, 64),
-		Unregister: make(chan *Client, 64),
-		Broadcast:  make(chan *Message, MaxBufferedMessages),
+		Register:   make(chan *Client, maxChatters),
+		Unregister: make(chan *Client, maxChatters),
+		Broadcast:  make(chan *Message, MaxClientBufferSize*maxChatters),
 	}, nil
 }
 
