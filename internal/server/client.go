@@ -216,7 +216,7 @@ func (c *Client) handleCommand(cmd string, s *Server) bool {
 	case "rooms":
 		chatRoomSlice := s.ListChatRooms()
 
-		echoToClient(fmt.Sprintf("Rooms Available %v", chatRoomSlice))
+		echoToClient(fmt.Sprintf("Rooms Available %q", chatRoomSlice))
 	case "h", "help", "commands":
 		commands := fmt.Sprintf(`List of commands:
 %[1]schatters           list all the chatters in the current room.

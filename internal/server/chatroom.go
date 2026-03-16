@@ -95,7 +95,7 @@ func (cr *ChatRoom) Run(s *Server) {
 			}
 
 			// broadcast client has joined
-			joinMsg := fmt.Sprintf("%s has joined our chat", newClient.Name())
+			joinMsg := fmt.Sprintf("%q has joined our chat", newClient.Name())
 
 			cr.Broadcast <- NewSystemMessage(joinMsg, newClient, cr.name)
 		case toRemove := <-cr.Unregister:

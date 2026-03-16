@@ -39,6 +39,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if configs.PrintHelp {
+		printHelp()
+		return
+	}
+
 	s, err := server.NewServer(configs)
 	if err != nil {
 		log.Fatal("Error starting server:", err)
